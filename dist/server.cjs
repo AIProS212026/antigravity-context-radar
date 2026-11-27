@@ -18234,6 +18234,10 @@ function playSystemSound(kind, { dataDir = null, volume = 0.6 } = {}) {
 // src/floating.mjs
 var activeFloatingServer = null;
 var activeWidgetProc = null;
+var activeWindowPort = null;
+function encodePowerShell(script) {
+  return Buffer.from(script, "utf16le").toString("base64");
+}
 function findBrowserExecutable() {
   if (process.platform === "win32") {
     const candidates = [
@@ -18289,30 +18293,38 @@ function findBrowserExecutable() {
   }
   return null;
 }
-function setWindowAlwaysOnTop(pinned, { retry = false } = {}) {
+function setWindowAlwaysOnTop(pinned, { retry = false, profileDir = null } = {}) {
   if (process.platform !== "win32") return false;
   const flag = pinned ? "-1" : "-2";
   const attempts = retry ? 12 : 1;
+  const escapedProfile = profileDir ? profileDir.replace(/'/g, "''") : "";
   const psScript = `
 Add-Type -TypeDefinition @"
 using System;
 using System.Text;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
-public class UmWin32 {
+public class UmWin32Top {
   public delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
   [DllImport("user32.dll")] public static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowText(IntPtr hWnd, StringBuilder lpString, int nMaxCount);
   [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hWnd);
+  [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
   [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
-  public static List<IntPtr> FindUsageMonitorWindows() {
+  public static List<IntPtr> FindTargets(uint[] pids) {
+    var pidSet = new HashSet<uint>(pids ?? new uint[0]);
     var list = new List<IntPtr>();
     EnumWindows((hwnd, lp) => {
       if (!IsWindowVisible(hwnd)) return true;
       var sb = new StringBuilder(256);
       GetWindowText(hwnd, sb, sb.Capacity);
       string title = sb.ToString();
-      if (title.Contains("Usage Monitor")) list.Add(hwnd);
+      if (string.IsNullOrEmpty(title)) return true;
+      uint pid = 0;
+      GetWindowThreadProcessId(hwnd, out pid);
+      if (title == "Usage Monitor HUD" || pidSet.Contains(pid)) {
+        list.Add(hwnd);
+      }
       return true;
     }, IntPtr.Zero);
     return list;
@@ -18320,10 +18332,16 @@ public class UmWin32 {
 }
 "@
 for ($i = 0; $i -lt ${attempts}; $i++) {
-  $hwnds = [UmWin32]::FindUsageMonitorWindows()
+  $pids = @()
+  if ('${escapedProfile}' -ne '') {
+    $pids = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue |
+      Where-Object { ($_.Name -eq 'msedge.exe' -or $_.Name -eq 'chrome.exe') -and $_.CommandLine -like '*${escapedProfile}*' } |
+      ForEach-Object { [uint32]$_.ProcessId })
+  }
+  $hwnds = [UmWin32Top]::FindTargets([uint32[]]$pids)
   if ($hwnds.Count -gt 0) {
     foreach ($h in $hwnds) {
-      [UmWin32]::SetWindowPos($h, [IntPtr](${flag}), 0, 0, 0, 0, 0x0013) | Out-Null
+      [UmWin32Top]::SetWindowPos($h, [IntPtr](${flag}), 0, 0, 0, 0, 0x0013) | Out-Null
     }
     break
   }
@@ -18333,7 +18351,7 @@ for ($i = 0; $i -lt ${attempts}; $i++) {
   try {
     (0, import_node_child_process2.spawn)(
       "powershell.exe",
-      ["-NoProfile", "-NonInteractive", "-Command", psScript],
+      ["-NoProfile", "-NonInteractive", "-EncodedCommand", encodePowerShell(psScript)],
       { stdio: "ignore", windowsHide: true }
     );
     return true;
@@ -18341,9 +18359,10 @@ for ($i = 0; $i -lt ${attempts}; $i++) {
     return false;
   }
 }
-function focusExistingBrowserWindow(pinned) {
-  if (process.platform !== "win32") return false;
+function focusExistingBrowserWindow(profileDir, pinned) {
+  if (process.platform !== "win32" || !profileDir) return false;
   const flag = pinned ? "-1" : "-2";
+  const escapedProfile = profileDir.replace(/'/g, "''");
   const psScript = `
 Add-Type -TypeDefinition @"
 using System;
@@ -18355,42 +18374,68 @@ public class UmFocusWin {
   [DllImport("user32.dll")] public static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowText(IntPtr hWnd, StringBuilder lpString, int nMaxCount);
   [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hWnd);
+  [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
   [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
   [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
-  public static List<IntPtr> Find() {
+  public static List<IntPtr> FindByPids(uint[] pids) {
+    var pidSet = new HashSet<uint>(pids ?? new uint[0]);
     var list = new List<IntPtr>();
     EnumWindows((hwnd, lp) => {
       if (!IsWindowVisible(hwnd)) return true;
+      uint pid = 0;
+      GetWindowThreadProcessId(hwnd, out pid);
+      if (!pidSet.Contains(pid)) return true;
       var sb = new StringBuilder(256);
       GetWindowText(hwnd, sb, sb.Capacity);
-      string t = sb.ToString();
-      if (t.Contains("Usage Monitor") && !t.Contains("Usage Monitor HUD")) list.Add(hwnd);
+      if (sb.Length > 0) list.Add(hwnd);
       return true;
     }, IntPtr.Zero);
     return list;
   }
 }
 "@
-$wins = [UmFocusWin]::Find()
-if ($wins.Count -gt 0) {
-  foreach ($h in $wins) {
-    [UmFocusWin]::ShowWindow($h, 9) | Out-Null
-    [UmFocusWin]::SetForegroundWindow($h) | Out-Null
-    [UmFocusWin]::SetWindowPos($h, [IntPtr](${flag}), 0, 0, 0, 0, 0x0013) | Out-Null
+$pids = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue |
+  Where-Object { ($_.Name -eq 'msedge.exe' -or $_.Name -eq 'chrome.exe') -and $_.CommandLine -like '*${escapedProfile}*' } |
+  ForEach-Object { [uint32]$_.ProcessId })
+if ($pids.Count -gt 0) {
+  $wins = [UmFocusWin]::FindByPids([uint32[]]$pids)
+  if ($wins.Count -gt 0) {
+    foreach ($h in $wins) {
+      [UmFocusWin]::ShowWindow($h, 9) | Out-Null
+      [UmFocusWin]::SetForegroundWindow($h) | Out-Null
+      [UmFocusWin]::SetWindowPos($h, [IntPtr](${flag}), 0, 0, 0, 0, 0x0013) | Out-Null
+    }
+    Write-Output "FOCUSED"
   }
-  Write-Output "FOCUSED"
 }
 `.trim();
   try {
     const res = (0, import_node_child_process2.spawnSync)(
       "powershell.exe",
-      ["-NoProfile", "-NonInteractive", "-Command", psScript],
+      ["-NoProfile", "-NonInteractive", "-EncodedCommand", encodePowerShell(psScript)],
       { encoding: "utf8", windowsHide: true }
     );
     return String(res.stdout || "").includes("FOCUSED");
   } catch {
     return false;
+  }
+}
+function closeStaleBrowserWindows(profileDir) {
+  if (process.platform !== "win32" || !profileDir) return;
+  const escapedProfile = profileDir.replace(/'/g, "''");
+  const psScript = `
+Get-CimInstance Win32_Process -ErrorAction SilentlyContinue |
+  Where-Object { ($_.Name -eq 'msedge.exe' -or $_.Name -eq 'chrome.exe') -and $_.CommandLine -like '*${escapedProfile}*' } |
+  ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+`.trim();
+  try {
+    (0, import_node_child_process2.spawnSync)(
+      "powershell.exe",
+      ["-NoProfile", "-NonInteractive", "-EncodedCommand", encodePowerShell(psScript)],
+      { windowsHide: true, stdio: "ignore" }
+    );
+  } catch {
   }
 }
 function readJsonBody(req, limitBytes = 64 * 1024) {
@@ -18491,10 +18536,11 @@ Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" -ErrorAction Silen
   ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
 `.trim();
     try {
-      (0, import_node_child_process2.spawnSync)("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", sweep], {
-        windowsHide: true,
-        stdio: "ignore"
-      });
+      (0, import_node_child_process2.spawnSync)(
+        "powershell.exe",
+        ["-NoProfile", "-NonInteractive", "-EncodedCommand", encodePowerShell(sweep)],
+        { windowsHide: true, stdio: "ignore" }
+      );
     } catch {
     }
   }
@@ -18503,6 +18549,7 @@ Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" -ErrorAction Silen
 async function ensureFloatingServer({ dataDir = null, readAppHtml: readAppHtml2 }) {
   if (activeFloatingServer) return activeFloatingServer;
   const dir = resolveDataDir(dataDir);
+  const profileDir = import_node_path4.default.join(dir, "float-profile");
   const token = import_node_crypto.default.randomBytes(24).toString("hex");
   const srv = import_node_http.default.createServer(async (req, res) => {
     try {
@@ -18567,7 +18614,7 @@ async function ensureFloatingServer({ dataDir = null, readAppHtml: readAppHtml2 
         const body = await readJsonBody(req);
         const pinned = Boolean(body.alwaysOnTop);
         const settings = saveSettings(dir, { floatingAlwaysOnTop: pinned });
-        const applied = setWindowAlwaysOnTop(pinned, { retry: false });
+        const applied = setWindowAlwaysOnTop(pinned, { retry: false, profileDir });
         sendJson(res, 200, { ok: true, alwaysOnTop: settings.floatingAlwaysOnTop, applied });
         return;
       }
@@ -18651,7 +18698,8 @@ async function launchFloatingWindow({
       alwaysOnTop: settings.floatingAlwaysOnTop
     };
   }
-  if (focusExistingBrowserWindow(settings.floatingAlwaysOnTop)) {
+  const profileDir = import_node_path4.default.join(dir, "float-profile");
+  if (activeWindowPort === srv.port && focusExistingBrowserWindow(profileDir, settings.floatingAlwaysOnTop)) {
     return {
       launched: true,
       mode: "window",
@@ -18661,20 +18709,25 @@ async function launchFloatingWindow({
       alwaysOnTop: settings.floatingAlwaysOnTop
     };
   }
+  if (activeWindowPort !== srv.port) {
+    closeStaleBrowserWindows(profileDir);
+  }
   const browser = findBrowserExecutable();
   if (browser) {
-    const profileDir = import_node_path4.default.join(dir, "float-profile");
     import_node_fs4.default.mkdirSync(profileDir, { recursive: true });
     const child = (0, import_node_child_process2.spawn)(
       browser,
       [
         `--app=${srv.url}`,
         `--user-data-dir=${profileDir}`,
-        "--window-size=470,740"
+        "--window-size=480,740",
+        "--no-first-run",
+        "--no-default-browser-check"
       ],
       { detached: true, stdio: "ignore", windowsHide: false }
     );
     child.unref();
+    activeWindowPort = srv.port;
   } else if (process.platform === "win32") {
     const child = (0, import_node_child_process2.spawn)("cmd", ["/c", "start", "", srv.url], {
       detached: true,
@@ -18682,15 +18735,18 @@ async function launchFloatingWindow({
       windowsHide: true
     });
     child.unref();
+    activeWindowPort = srv.port;
   } else if (process.platform === "darwin") {
     const child = (0, import_node_child_process2.spawn)("open", [srv.url], { detached: true, stdio: "ignore" });
     child.unref();
+    activeWindowPort = srv.port;
   } else {
     const child = (0, import_node_child_process2.spawn)("xdg-open", [srv.url], { detached: true, stdio: "ignore" });
     child.unref();
+    activeWindowPort = srv.port;
   }
   if (settings.floatingAlwaysOnTop && process.platform === "win32") {
-    setWindowAlwaysOnTop(true, { retry: true });
+    setWindowAlwaysOnTop(true, { retry: true, profileDir });
   }
   return {
     launched: true,
@@ -18720,7 +18776,7 @@ function readAppHtml() {
   return import_node_fs5.default.readFileSync(htmlPath, "utf8");
 }
 var server = new Server(
-  { name: "usage-monitor", version: "1.3.1" },
+  { name: "usage-monitor", version: "1.3.2" },
   { capabilities: { tools: {}, resources: {} } }
 );
 var INPUT_SCHEMA = {

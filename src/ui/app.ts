@@ -236,7 +236,7 @@ const DEFAULT_SETTINGS: UserSettings = {
 const standaloneCfg: StandaloneConfig | null =
   ((window as unknown as { __UM_STANDALONE__?: StandaloneConfig }).__UM_STANDALONE__) || null;
 
-const app = standaloneCfg ? null : new App({ name: 'Usage Monitor', version: '1.3.1' }, {});
+const app = standaloneCfg ? null : new App({ name: 'Usage Monitor', version: '1.3.2' }, {});
 
 let data: UsagePayload | null = null;
 let settings: UserSettings = structuredClone(DEFAULT_SETTINGS);
@@ -383,9 +383,16 @@ async function apiFetchUsage(days: number, convId: string | null): Promise<Usage
   if (standaloneCfg) {
     const qs = new URLSearchParams({ days: String(days) });
     if (convId) qs.set('conversationId', convId);
-    const resp = await fetch(`/api/usage?${qs.toString()}`, {
-      headers: { 'x-um-token': standaloneCfg.token },
-    });
+    let resp: Response;
+    try {
+      resp = await fetch(`/api/usage?${qs.toString()}`, {
+        headers: { 'x-um-token': standaloneCfg.token },
+      });
+    } catch {
+      throw new Error(
+        'Disconnected from Usage Monitor server — reopen Full Window from Antigravity.',
+      );
+    }
     if (!resp.ok) throw new Error(`HTTP ${resp.status} fetching usage`);
     return (await resp.json()) as UsagePayload;
   }

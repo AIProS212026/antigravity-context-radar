@@ -23,6 +23,7 @@ const uiResult = await esbuild.build({
 });
 
 const bundledJs = uiResult.outputFiles[0].text.replace(/<\/script/gi, '<\\/script');
+new Function(bundledJs);
 const templateHtml = fs.readFileSync(path.join(root, 'src', 'ui', 'template.html'), 'utf8');
 const finalHtml = templateHtml.replace(
   '<!-- __INLINE_SCRIPT__ -->',
@@ -31,11 +32,13 @@ const finalHtml = templateHtml.replace(
 if (finalHtml.includes('<!-- __INLINE_SCRIPT__ -->')) {
   throw new Error('Build verification failed: placeholder token still present in dist/app.html');
 }
-const scriptMatch = finalHtml.match(/<script>\n([\s\S]*)\n<\/script>/);
-if (!scriptMatch) {
-  throw new Error('Build verification failed: inline <script> tag missing in dist/app.html');
+const scriptMatches = [...finalHtml.matchAll(/<script>\s*([\s\S]*?)\s*<\/script>/g)];
+if (scriptMatches.length < 2) {
+  throw new Error(`Build verification failed: expected >= 2 <script> blocks, found ${scriptMatches.length}`);
 }
-new Function(scriptMatch[1]);
+for (const [, body] of scriptMatches) {
+  new Function(body);
+}
 fs.writeFileSync(path.join(distDir, 'app.html'), finalHtml, 'utf8');
 
 // 2. Bundle MCP server to dist/server.cjs (no runtime node_modules required)

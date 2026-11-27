@@ -1,5 +1,6 @@
 import {
   App,
+  PostMessageTransport,
   applyDocumentTheme,
   applyHostStyleVariables,
 } from '@modelcontextprotocol/ext-apps';
@@ -120,6 +121,31 @@ let autoRefresh = false;
 let autoTimer: number | null = null;
 let inFlight = false;
 let lastError: string | null = null;
+let bootStage = 'Connecting to Antigravity host...';
+const sdkErrors: string[] = [];
+const seenMessages: string[] = [];
+
+window.addEventListener('message', (ev: MessageEvent) => {
+  if (seenMessages.length >= 10) return;
+  const d = ev.data;
+  if (d && typeof d === 'object') {
+    const rec = d as Record<string, unknown>;
+    seenMessages.push(
+      `rpc=${String(rec.jsonrpc ?? '-')} method=${String(rec.method ?? '-')} id=${String(rec.id ?? '-')} sameSrc=${ev.source === window.parent}`,
+    );
+  } else {
+    seenMessages.push(`non-object(${typeof d}) sameSrc=${ev.source === window.parent}`);
+  }
+});
+
+app.onerror = (err) => {
+  if (sdkErrors.length < 10) {
+    sdkErrors.push(err instanceof Error ? err.message : String(err));
+  }
+  if (!data && !lastError) {
+    render();
+  }
+};
 
 function esc(str: string | number | null | undefined): string {
   return String(str ?? '')
@@ -294,9 +320,22 @@ function render() {
   if (!root) return;
 
   if (!data) {
-    root.innerHTML = `<div class="empty">${lastError ? `Error: ${esc(lastError)}` : 'Loading usage telemetry...'}</div>`;
+    const diagLines: string[] = [];
+    if (sdkErrors.length) diagLines.push(`SDK errors: ${sdkErrors.join(' | ')}`);
+    if (seenMessages.length) diagLines.push(`Messages: ${seenMessages.join(' ; ')}`);
+    root.innerHTML = `<div class="empty">
+      <div style="font-weight:600;margin-bottom:6px">${lastError ? `Error: ${esc(lastError)}` : esc(bootStage)}</div>
+      ${lastError ? `<div style="margin-top:8px"><button type="button" id="btn-retry" class="btn-outline">Retry Connection</button></div>` : ''}
+      ${(lastError || sdkErrors.length) && diagLines.length ? `<div class="mono" style="margin-top:10px;font-size:11px;text-align:left;white-space:pre-wrap;word-break:break-word;opacity:0.85">${esc(diagLines.join('\n'))}</div>` : ''}
+    </div>`;
+    document.getElementById('btn-retry')?.addEventListener('click', () => {
+      lastError = null;
+      bootStage = 'Connecting to Antigravity host...';
+      void init();
+    });
     return;
   }
+  root.dataset.umRendered = '1';
 
   const sel = data.selectedConversation;
   const activeMetrics = scope === 'conversation' && sel ? sel : data.summary;
@@ -665,16 +704,39 @@ app.onhostcontextchanged = (ctx) => {
 };
 
 async function init() {
+  render();
+  let timeoutId: number | null = null;
   try {
-    await app.connect();
+    try {
+      await app.close();
+    } catch {
+      // Ignore if not previously connected.
+    }
+    const transport = new PostMessageTransport(window.parent);
+    await Promise.race([
+      app.connect(transport),
+      new Promise<never>((_, reject) => {
+        timeoutId = window.setTimeout(() => {
+          reject(new Error('Handshake timeout (5000ms) waiting for ui/initialize response'));
+        }, 5000);
+      }),
+    ]);
+    if (timeoutId !== null) window.clearTimeout(timeoutId);
+    bootStage = 'Connected — loading usage telemetry...';
     applyContextTheme(app.getHostContext());
     render();
     window.setTimeout(() => {
       if (!data && !inFlight) {
         void refreshData(selectedDays, selectedConvId);
       }
-    }, 800);
+    }, 400);
   } catch (err) {
+    if (timeoutId !== null) window.clearTimeout(timeoutId);
+    try {
+      await app.close();
+    } catch {
+      // Ignore close cleanup errors.
+    }
     lastError = err instanceof Error ? err.message : String(err);
     render();
   }

@@ -345,8 +345,28 @@
   </head>
   <body>
     <div id="root" class="app">
-      <div class="empty">Connecting to Usage Monitor...</div>
+      <div class="empty">Initializing Usage Monitor (v1.0.1)...</div>
     </div>
+    <script>
+      (function () {
+        function showTrapError(label, err) {
+          var root = document.getElementById('root');
+          if (!root || root.dataset.umRendered === '1') return;
+          var msg = err && (err.stack || err.message) ? (err.stack || err.message) : String(err || 'Unknown error');
+          var div = document.createElement('div');
+          div.className = 'empty';
+          div.textContent = label + ': ' + msg;
+          root.innerHTML = '';
+          root.appendChild(div);
+        }
+        window.addEventListener('error', function (ev) {
+          showTrapError('UI Script Error', ev.error || ev.message);
+        });
+        window.addEventListener('unhandledrejection', function (ev) {
+          showTrapError('UI Unhandled Rejection', ev.reason);
+        });
+      })();
+    </script>
     <!-- __INLINE_SCRIPT__ -->
   </body>
 </html>

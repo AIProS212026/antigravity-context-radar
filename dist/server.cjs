@@ -17688,7 +17688,7 @@ function readAppHtml() {
   return import_node_fs2.default.readFileSync(htmlPath, "utf8");
 }
 var server = new Server(
-  { name: "usage-monitor", version: "1.0.0" },
+  { name: "usage-monitor", version: "1.0.1" },
   { capabilities: { tools: {}, resources: {} } }
 );
 var INPUT_SCHEMA = {

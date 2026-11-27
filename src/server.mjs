@@ -30,7 +30,7 @@ function readAppHtml() {
 }
 
 const server = new Server(
-  { name: 'usage-monitor', version: '1.0.0' },
+  { name: 'usage-monitor', version: '1.0.1' },
   { capabilities: { tools: {}, resources: {} } },
 );
 

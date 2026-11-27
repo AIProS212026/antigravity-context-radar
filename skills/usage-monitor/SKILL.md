@@ -62,7 +62,11 @@ conversations.
   - Samples with `output_tokens <= 0` or duration outside `[0.1s, 300s]` are
     excluded from speed averages so instant/empty steps or stalled runs do not
     skew `tok/s`.
-- **Request Counts**:
+- **Request Counts & Subagent Rollups**:
   - Counts every `PLANNER_RESPONSE` model invocation separately from
     `CHECKPOINT` compaction requests (`compactionRequests`), user turns
     (`USER_INPUT`), and emitted `tool_calls`.
+  - Automatically links `invoke_subagent` runs (`browser`, `research`,
+    `image-generator`, `self`) to their parent conversation using their `Role`
+    and `TypeName`, surfacing subagent rollups on parent conversations, per-type
+    breakdowns (`subagents.byType`), and the **Subagents** dashboard tab.

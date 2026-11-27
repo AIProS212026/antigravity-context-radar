@@ -24,20 +24,20 @@ function getBrainAndAnnotationDirs() {
     annotationsDir: path.join(geminiDir, prod, "annotations")
   })).filter((entry) => fs.existsSync(entry.brainDir));
 }
-function readAnnotationTitle(annotationsDirs, convId) {
+function readAnnotationInfo(annotationsDirs, convId) {
   for (const dir of annotationsDirs) {
     const file = path.join(dir, `${convId}.pbtxt`);
     if (!fs.existsSync(file)) continue;
     try {
       const content = fs.readFileSync(file, "utf8");
       const m = content.match(/title:\s*"((?:[^"\\]|\\.)*)"/);
-      if (m && m[1]) {
-        return m[1].replace(/\\"/g, '"').replace(/\\\\/g, "\\").trim();
-      }
+      const title = m && m[1] ? m[1].replace(/\\"/g, '"').replace(/\\\\/g, "\\").trim() : null;
+      return { exists: true, title };
     } catch {
+      return { exists: true, title: null };
     }
   }
-  return null;
+  return { exists: false, title: null };
 }
 function extractFallbackTitle(steps, convId) {
   for (const step of steps) {
@@ -57,6 +57,96 @@ function extractFallbackTitle(steps, convId) {
     }
   }
   return convId.slice(0, 8);
+}
+function parseArgString(val) {
+  if (val === null || val === void 0) return null;
+  if (typeof val !== "string") return String(val);
+  const trimmed = val.trim();
+  if (trimmed.startsWith('"') && trimmed.endsWith('"')) {
+    try {
+      const parsed = JSON.parse(trimmed);
+      return typeof parsed === "string" ? parsed.trim() : String(parsed);
+    } catch {
+      return trimmed.slice(1, -1).trim();
+    }
+  }
+  return trimmed || null;
+}
+function extractSubagentLinks(allTranscripts) {
+  const links = /* @__PURE__ */ new Map();
+  const uuidRegex = /"conversationId"\s*:\s*"([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})"/i;
+  for (const { convId, transcriptPath } of allTranscripts.values()) {
+    let raw = "";
+    try {
+      raw = fs.readFileSync(transcriptPath, "utf8");
+    } catch {
+      continue;
+    }
+    if (!raw.includes("invoke_subagent")) continue;
+    const steps = [];
+    for (const line of raw.split(/\r?\n/)) {
+      if (!line.trim()) continue;
+      try {
+        steps.push(JSON.parse(line));
+      } catch {
+      }
+    }
+    let pendingCalls = [];
+    let matchIdx = 0;
+    let launchedAt = null;
+    for (const step of steps) {
+      if (step?.type === "USER_INPUT") {
+        pendingCalls = [];
+        matchIdx = 0;
+        continue;
+      }
+      if (step?.type === "PLANNER_RESPONSE") {
+        const subCalls = Array.isArray(step.tool_calls) ? step.tool_calls.filter((tc) => tc?.name === "invoke_subagent") : [];
+        if (subCalls.length) {
+          pendingCalls = subCalls.map((tc) => ({
+            role: parseArgString(tc.args?.Role),
+            typeName: parseArgString(tc.args?.TypeName),
+            requestedModel: parseArgString(tc.args?.Model)
+          }));
+          matchIdx = 0;
+          launchedAt = step.created_at || null;
+        } else {
+          pendingCalls = [];
+          matchIdx = 0;
+        }
+        continue;
+      }
+      if (step?.type === "GENERIC" && pendingCalls.length > 0 && typeof step.content === "string") {
+        if (!step.content.includes("Created the following subagent:")) continue;
+        const m = step.content.match(uuidRegex);
+        if (!m) continue;
+        const childId = m[1];
+        const meta = pendingCalls[matchIdx] || pendingCalls[pendingCalls.length - 1] || {};
+        matchIdx += 1;
+        if (!links.has(childId)) {
+          links.set(childId, {
+            parentId: convId,
+            role: meta.role || null,
+            typeName: meta.typeName || null,
+            requestedModel: meta.requestedModel || null,
+            launchedAt
+          });
+        }
+      }
+    }
+  }
+  return links;
+}
+function resolveRootId(convId, subagentLinks) {
+  let cur = convId;
+  const visited = /* @__PURE__ */ new Set([cur]);
+  while (subagentLinks.has(cur)) {
+    const parentId = subagentLinks.get(cur)?.parentId;
+    if (!parentId || visited.has(parentId)) break;
+    visited.add(parentId);
+    cur = parentId;
+  }
+  return cur;
 }
 function loadTimingsMap(dataDir) {
   const candidates = [];
@@ -173,10 +263,12 @@ function findFollowingStopEvent(stopEvents, startMs, maxBoundaryMs) {
   }
   return null;
 }
-function analyzeConversation(convId, filePath, mtimeMs, annotationsDirs, timingsBucket) {
+function analyzeConversation(convId, filePath, mtimeMs, annotationsDirs, timingsBucket, subagentLinks) {
   const steps = parseTranscriptSteps(filePath);
   if (!steps.length) return null;
-  const title = readAnnotationTitle(annotationsDirs, convId) || extractFallbackTitle(steps, convId);
+  const annInfo = readAnnotationInfo(annotationsDirs, convId);
+  const firstStepType = steps[0]?.type || null;
+  const link = subagentLinks.get(convId) || null;
   const preEvents = timingsBucket?.pre || [];
   const stopEvents = timingsBucket?.stop || [];
   const usedPreIndices = /* @__PURE__ */ new Set();
@@ -331,12 +423,39 @@ function analyzeConversation(convId, filePath, mtimeMs, annotationsDirs, timings
     hadCompactionSincePrev = false;
   }
   if (!timeline.length && !compactionRequests) return null;
+  const isSubagent = Boolean(link) || !annInfo.exists && userTurns === 0 && firstStepType === "SYSTEM_MESSAGE";
+  const parentConversationId = link?.parentId || null;
+  const rootConversationId = isSubagent ? resolveRootId(convId, subagentLinks) : convId;
+  const subagentRole = link?.role || null;
+  const subagentType = link?.typeName || (isSubagent ? "subagent" : null);
+  let title = annInfo.title;
+  if (!title) {
+    if (isSubagent) {
+      title = subagentRole ? `${subagentRole} (${subagentType || "subagent"})` : `Subagent (${convId.slice(0, 8)})`;
+    } else {
+      title = extractFallbackTitle(steps, convId);
+    }
+  }
   const totalPromptTokens = uncachedInputTotal + cacheReadTotal;
   const warmTotal = warmUncachedInput + warmCacheRead;
   const speedStats = computeSpeedStats(speedSamples);
   return {
     id: convId,
     title,
+    isSubagent,
+    parentConversationId,
+    parentTitle: null,
+    rootConversationId,
+    subagentRole,
+    subagentType,
+    subagentCount: 0,
+    subagentRequests: 0,
+    subagentOutputTokens: 0,
+    subagentCacheReadTokens: 0,
+    subagentUncachedInputTokens: 0,
+    subagentToolCalls: 0,
+    totalRequestsWithSubagents: timeline.length,
+    totalOutputTokensWithSubagents: outputTotal,
     updatedAt: new Date(lastTimestampMs).toISOString(),
     updatedAtMs: lastTimestampMs,
     requests: timeline.length,
@@ -363,8 +482,21 @@ function analyzeConversation(convId, filePath, mtimeMs, annotationsDirs, timings
     hookSpeedSampleCount: hookSpeedCount,
     transcriptSpeedSampleCount: transcriptSpeedCount,
     _speedSamples: speedSamples,
-    _timeline: timeline
+    _timeline: timeline,
+    _childSubagents: []
   };
+}
+function stripPrivate(c) {
+  const {
+    _speedSamples,
+    _timeline,
+    _childSubagents,
+    warmUncachedInputTokens,
+    warmCacheReadTokens,
+    updatedAtMs,
+    ...rest
+  } = c;
+  return rest;
 }
 function collectUsageData({
   days = 7,
@@ -377,7 +509,7 @@ function collectUsageData({
   const { byConv: timingsByConv, timingHookActive } = loadTimingsMap(dataDir);
   const normalizedDays = days === null || days === void 0 || days === "" ? 7 : Number(days);
   const cutoffMs = Number.isFinite(normalizedDays) && normalizedDays > 0 ? Date.now() - normalizedDays * 24 * 60 * 60 * 1e3 : 0;
-  const transcriptByConv = /* @__PURE__ */ new Map();
+  const allTranscriptByConv = /* @__PURE__ */ new Map();
   for (const { brainDir } of roots) {
     let entries;
     try {
@@ -396,22 +528,24 @@ function collectUsageData({
       } catch {
         continue;
       }
-      if (cutoffMs > 0 && stat.mtimeMs < cutoffMs && convId !== conversationId) continue;
-      const existing = transcriptByConv.get(convId);
+      const existing = allTranscriptByConv.get(convId);
       if (!existing || stat.mtimeMs > existing.mtimeMs) {
-        transcriptByConv.set(convId, { convId, transcriptPath, mtimeMs: stat.mtimeMs });
+        allTranscriptByConv.set(convId, { convId, transcriptPath, mtimeMs: stat.mtimeMs });
       }
     }
   }
+  const subagentLinks = extractSubagentLinks(allTranscriptByConv);
   const parsed = [];
-  for (const { convId, transcriptPath, mtimeMs } of transcriptByConv.values()) {
+  for (const { convId, transcriptPath, mtimeMs } of allTranscriptByConv.values()) {
+    if (cutoffMs > 0 && mtimeMs < cutoffMs && convId !== conversationId) continue;
     try {
       const conv = analyzeConversation(
         convId,
         transcriptPath,
         mtimeMs,
         annotationsDirs,
-        timingsByConv.get(convId)
+        timingsByConv.get(convId),
+        subagentLinks
       );
       if (!conv) continue;
       if (cutoffMs > 0 && conv.updatedAtMs < cutoffMs && conv.id !== conversationId) continue;
@@ -420,6 +554,45 @@ function collectUsageData({
     }
   }
   parsed.sort((a, b) => b.updatedAtMs - a.updatedAtMs);
+  const convById = new Map(parsed.map((c) => [c.id, c]));
+  const subsByRoot = /* @__PURE__ */ new Map();
+  for (const conv of parsed) {
+    if (conv.parentConversationId) {
+      const parent = convById.get(conv.parentConversationId);
+      if (parent) {
+        conv.parentTitle = parent.title;
+      } else {
+        const pAnn = readAnnotationInfo(annotationsDirs, conv.parentConversationId);
+        conv.parentTitle = pAnn.title || conv.parentConversationId.slice(0, 8);
+      }
+    }
+    if (conv.isSubagent && conv.rootConversationId && conv.rootConversationId !== conv.id) {
+      let arr = subsByRoot.get(conv.rootConversationId);
+      if (!arr) {
+        arr = [];
+        subsByRoot.set(conv.rootConversationId, arr);
+      }
+      arr.push(conv);
+    }
+  }
+  for (const conv of parsed) {
+    if (conv.isSubagent) continue;
+    const children = subsByRoot.get(conv.id) || [];
+    if (!children.length) continue;
+    conv._childSubagents = children;
+    conv.subagentCount = children.length;
+    for (const ch of children) {
+      conv.subagentRequests += ch.requests;
+      conv.subagentOutputTokens += ch.outputTokens;
+      conv.subagentCacheReadTokens += ch.cacheReadTokens;
+      conv.subagentUncachedInputTokens += ch.uncachedInputTokens;
+      conv.subagentToolCalls += ch.toolCalls;
+    }
+    conv.totalRequestsWithSubagents = conv.requests + conv.subagentRequests;
+    conv.totalOutputTokensWithSubagents = conv.outputTokens + conv.subagentOutputTokens;
+  }
+  const mainConvs = parsed.filter((c) => !c.isSubagent);
+  const subConvs = parsed.filter((c) => c.isSubagent);
   let requests = 0;
   let compactionRequests = 0;
   let userTurns = 0;
@@ -437,6 +610,20 @@ function collectUsageData({
   let transcriptSpeedSampleCount = 0;
   const allSpeedSamples = [];
   const modelMap = /* @__PURE__ */ new Map();
+  let subRequests = 0;
+  let subCompactions = 0;
+  let subToolCalls = 0;
+  let subUncachedInput = 0;
+  let subCacheRead = 0;
+  let subWarmUncached = 0;
+  let subWarmCacheRead = 0;
+  let subOutput = 0;
+  let subCacheResets = 0;
+  let subPeakCtx = 0;
+  let subPeakWin = 1e6;
+  let subPeakPct = 0;
+  const subSpeedSamples = [];
+  const subTypeMap = /* @__PURE__ */ new Map();
   for (const conv of parsed) {
     requests += conv.requests;
     compactionRequests += conv.compactionRequests;
@@ -455,6 +642,49 @@ function collectUsageData({
       peakContextTokens = conv.peakContextTokens;
       peakContextWindow = conv.peakContextWindow;
       peakContextPct = conv.peakContextPct;
+    }
+    if (conv.isSubagent) {
+      subRequests += conv.requests;
+      subCompactions += conv.compactionRequests;
+      subToolCalls += conv.toolCalls;
+      subUncachedInput += conv.uncachedInputTokens;
+      subCacheRead += conv.cacheReadTokens;
+      subWarmUncached += conv.warmUncachedInputTokens;
+      subWarmCacheRead += conv.warmCacheReadTokens;
+      subOutput += conv.outputTokens;
+      subCacheResets += conv.cacheResets;
+      subSpeedSamples.push(...conv._speedSamples);
+      if (conv.peakContextTokens >= subPeakCtx) {
+        subPeakCtx = conv.peakContextTokens;
+        subPeakWin = conv.peakContextWindow;
+        subPeakPct = conv.peakContextPct;
+      }
+      const tKey = conv.subagentType || "subagent";
+      let st = subTypeMap.get(tKey);
+      if (!st) {
+        st = {
+          type: tKey,
+          runs: 0,
+          requests: 0,
+          uncachedInputTokens: 0,
+          cacheReadTokens: 0,
+          outputTokens: 0,
+          peakContextTokens: 0,
+          contextWindow: conv.peakContextWindow,
+          _speedSamples: []
+        };
+        subTypeMap.set(tKey, st);
+      }
+      st.runs += 1;
+      st.requests += conv.requests;
+      st.uncachedInputTokens += conv.uncachedInputTokens;
+      st.cacheReadTokens += conv.cacheReadTokens;
+      st.outputTokens += conv.outputTokens;
+      if (conv.peakContextTokens >= st.peakContextTokens) {
+        st.peakContextTokens = conv.peakContextTokens;
+        st.contextWindow = conv.peakContextWindow;
+      }
+      st._speedSamples.push(...conv._speedSamples);
     }
     for (const req of conv._timeline) {
       let m = modelMap.get(req.model);
@@ -500,24 +730,47 @@ function collectUsageData({
       ...stats
     };
   }).sort((a, b) => b.requests - a.requests);
+  const subByType = Array.from(subTypeMap.values()).map((st) => {
+    const promptTotal = st.uncachedInputTokens + st.cacheReadTokens;
+    const stats = computeSpeedStats(st._speedSamples);
+    return {
+      type: st.type,
+      runs: st.runs,
+      requests: st.requests,
+      uncachedInputTokens: st.uncachedInputTokens,
+      cacheReadTokens: st.cacheReadTokens,
+      totalPromptTokens: promptTotal,
+      outputTokens: st.outputTokens,
+      cacheHitRate: promptTotal > 0 ? round4(st.cacheReadTokens / promptTotal) : 0,
+      peakContextTokens: st.peakContextTokens,
+      contextWindow: st.contextWindow,
+      peakContextPct: st.contextWindow > 0 ? round1(st.peakContextTokens / st.contextWindow * 100) : 0,
+      ...stats
+    };
+  }).sort((a, b) => b.requests - a.requests);
   const totalPromptTokens = uncachedInputTokens + cacheReadTokens;
   const warmTotal = warmUncachedInput + warmCacheRead;
   const globalSpeed = computeSpeedStats(allSpeedSamples);
+  const subPromptTotal = subUncachedInput + subCacheRead;
+  const subWarmTotal = subWarmUncached + subWarmCacheRead;
+  const subSpeed = computeSpeedStats(subSpeedSamples);
+  const subCacheHitRate = subPromptTotal > 0 ? round4(subCacheRead / subPromptTotal) : 0;
+  const subWarmCacheHitRate = subWarmTotal > 0 ? round4(subWarmCacheRead / subWarmTotal) : 0;
+  const subShareReq = requests > 0 ? round4(subRequests / requests) : 0;
+  const subShareOut = outputTokens > 0 ? round4(subOutput / outputTokens) : 0;
   const envConvId = process.env.ANTIGRAVITY_CONVERSATION_ID || null;
-  const targetConv = conversationId && parsed.find((c) => c.id === conversationId || c.id.startsWith(conversationId)) || envConvId && parsed.find((c) => c.id === envConvId) || parsed[0] || null;
-  const conversations = parsed.slice(0, maxConversations).map((c) => {
-    const { _speedSamples, _timeline, warmUncachedInputTokens, warmCacheReadTokens, updatedAtMs, ...rest } = c;
-    return rest;
-  });
+  const targetConv = conversationId && parsed.find((c) => c.id === conversationId || c.id.startsWith(conversationId)) || envConvId && parsed.find((c) => c.id === envConvId) || mainConvs[0] || parsed[0] || null;
+  const conversations = parsed.slice(0, maxConversations).map(stripPrivate);
+  const subagentRunsList = subConvs.slice(0, maxConversations).map(stripPrivate);
   let selectedConversation = null;
   if (targetConv) {
     const fullTimeline = targetConv._timeline;
     const timelineLimit = 200;
     const truncated = fullTimeline.length > timelineLimit;
     const timeline = truncated ? fullTimeline.slice(-timelineLimit) : fullTimeline;
-    const { _speedSamples, _timeline, warmUncachedInputTokens, warmCacheReadTokens, updatedAtMs, ...rest } = targetConv;
     selectedConversation = {
-      ...rest,
+      ...stripPrivate(targetConv),
+      childSubagents: targetConv._childSubagents.map(stripPrivate),
       timelineTotal: fullTimeline.length,
       timelineTruncated: truncated,
       timeline
@@ -545,7 +798,44 @@ function collectUsageData({
       peakContextPct,
       ...globalSpeed,
       hookSpeedSampleCount,
-      transcriptSpeedSampleCount
+      transcriptSpeedSampleCount,
+      mainConversations: mainConvs.length,
+      subagentRuns: subConvs.length,
+      mainRequests: requests - subRequests,
+      subagentRequests: subRequests,
+      subagentRequestShare: subShareReq,
+      mainOutputTokens: outputTokens - subOutput,
+      subagentOutputTokens: subOutput,
+      subagentToolCalls: subToolCalls,
+      subagentCacheReadTokens: subCacheRead,
+      subagentUncachedInputTokens: subUncachedInput,
+      subagentCacheHitRate: subCacheHitRate,
+      subagentWarmCacheHitRate: subWarmCacheHitRate,
+      subagentAvgTokensPerSec: subSpeed.avgTokensPerSec,
+      subagentPeakContextTokens: subPeakCtx
+    },
+    subagents: {
+      summary: {
+        runs: subConvs.length,
+        requests: subRequests,
+        compactionRequests: subCompactions,
+        toolCalls: subToolCalls,
+        uncachedInputTokens: subUncachedInput,
+        cacheReadTokens: subCacheRead,
+        totalPromptTokens: subPromptTotal,
+        outputTokens: subOutput,
+        cacheHitRate: subCacheHitRate,
+        warmCacheHitRate: subWarmCacheHitRate,
+        cacheResets: subCacheResets,
+        peakContextTokens: subPeakCtx,
+        peakContextWindow: subPeakWin,
+        peakContextPct: subPeakPct,
+        ...subSpeed,
+        shareOfRequests: subShareReq,
+        shareOfOutputTokens: subShareOut
+      },
+      byType: subByType,
+      runs: subagentRunsList
     },
     byModel,
     conversations,
@@ -566,12 +856,16 @@ function fmtPct(ratio) {
 }
 function formatMarkdownReport(data2) {
   const s = data2.summary;
+  const sub = data2.subagents;
   const tfLabel = data2.timeframeDays > 0 ? `Last ${data2.timeframeDays} days` : "All time";
   const lines = [];
   lines.push(`# Antigravity Usage Monitor (${tfLabel})`);
   lines.push("");
   lines.push(
-    `- **Requests**: ${fmtNum(s.requests)} model calls across ${fmtNum(data2.totalConversationsScanned)} conversations (${fmtNum(s.userTurns)} user turns, ${fmtNum(s.toolCalls)} tool calls, ${fmtNum(s.compactionRequests)} compactions)`
+    `- **Requests**: ${fmtNum(s.requests)} model calls across ${fmtNum(s.mainConversations)} main conversations + ${fmtNum(s.subagentRuns)} subagent runs (${fmtNum(s.userTurns)} user turns, ${fmtNum(s.toolCalls)} tool calls, ${fmtNum(s.compactionRequests)} compactions)`
+  );
+  lines.push(
+    `- **Subagents**: ${fmtNum(sub.summary.runs)} runs, ${fmtNum(sub.summary.requests)} requests (${fmtPct(sub.summary.shareOfRequests)} of total), ${fmtTok(sub.summary.outputTokens)} output, ${fmtPct(sub.summary.warmCacheHitRate)} warm cache, ${sub.summary.avgTokensPerSec ?? "N/A"} tok/s avg`
   );
   lines.push(
     `- **Token Speed**: ${s.avgTokensPerSec ?? "N/A"} tok/s avg | ${s.medianTokensPerSec ?? "N/A"} tok/s median | ${s.peakTokensPerSec ?? "N/A"} tok/s peak (${s.hookSpeedSampleCount} hook, ${s.transcriptSpeedSampleCount} transcript samples)`
@@ -583,6 +877,18 @@ function formatMarkdownReport(data2) {
     `- **Peak Context**: ${fmtTok(s.peakContextTokens)} / ${fmtTok(s.peakContextWindow)} (${s.peakContextPct}%) | **Total Output**: ${fmtTok(s.outputTokens)} tokens`
   );
   lines.push("");
+  if (sub.byType.length) {
+    lines.push("## Subagent Breakdown by Type");
+    lines.push("");
+    lines.push("| Type | Runs | Requests | Output | Cache Hit | Peak Context | Avg tok/s |");
+    lines.push("| :--- | ---: | ---: | ---: | ---: | ---: | ---: |");
+    for (const t of sub.byType) {
+      lines.push(
+        `| \`${t.type}\` | ${fmtNum(t.runs)} | ${fmtNum(t.requests)} | ${fmtTok(t.outputTokens)} | ${fmtPct(t.cacheHitRate)} | ${fmtTok(t.peakContextTokens)} (${t.peakContextPct}%) | ${t.avgTokensPerSec ?? "\u2014"} |`
+      );
+    }
+    lines.push("");
+  }
   if (data2.byModel.length) {
     lines.push("## Model Breakdown");
     lines.push("");
@@ -597,11 +903,21 @@ function formatMarkdownReport(data2) {
   }
   if (data2.selectedConversation) {
     const c = data2.selectedConversation;
-    lines.push(`## Selected Conversation: ${c.title} (\`${c.id.slice(0, 8)}\`)`);
+    const roleTag = c.isSubagent ? ` [Subagent: ${c.subagentType || "subagent"}]` : "";
+    lines.push(`## Selected Conversation: ${c.title}${roleTag} (\`${c.id.slice(0, 8)}\`)`);
     lines.push("");
     lines.push(
       `- **Requests**: ${fmtNum(c.requests)} (${fmtNum(c.userTurns)} turns, ${fmtNum(c.toolCalls)} tool calls)`
     );
+    if (c.isSubagent && c.parentConversationId) {
+      lines.push(
+        `- **Parent Conversation**: ${c.parentTitle || c.parentConversationId.slice(0, 8)} (\`${c.parentConversationId.slice(0, 8)}\`)`
+      );
+    } else if (c.subagentCount > 0) {
+      lines.push(
+        `- **Spawned Subagents**: ${fmtNum(c.subagentCount)} runs (+${fmtNum(c.subagentRequests)} requests, +${fmtTok(c.subagentOutputTokens)} output \u2192 ${fmtNum(c.totalRequestsWithSubagents)} combined requests)`
+      );
+    }
     lines.push(
       `- **Context**: ${fmtTok(c.currentContextTokens)} current / ${fmtTok(c.peakContextTokens)} peak (${c.peakContextPct}% of ${fmtTok(c.peakContextWindow)})`
     );
@@ -613,15 +929,18 @@ function formatMarkdownReport(data2) {
     );
     lines.push("");
   }
-  if (data2.conversations.length) {
+  const mainRecent = data2.conversations.filter((c) => !c.isSubagent);
+  const recentList = (mainRecent.length ? mainRecent : data2.conversations).slice(0, 10);
+  if (recentList.length) {
     lines.push("## Recent Conversations (Top 10)");
     lines.push("");
-    lines.push("| Conversation | Req | Context Peak | Warm Cache | Avg tok/s |");
-    lines.push("| :--- | ---: | ---: | ---: | ---: |");
-    for (const c of data2.conversations.slice(0, 10)) {
+    lines.push("| Conversation | Req | Subagents | Context Peak | Warm Cache | Avg tok/s |");
+    lines.push("| :--- | ---: | ---: | ---: | ---: | ---: |");
+    for (const c of recentList) {
       const title = c.title.replace(/\|/g, "/");
+      const subCol = c.subagentCount > 0 ? `${c.subagentCount} / +${fmtNum(c.subagentRequests)}` : "\u2014";
       lines.push(
-        `| ${title} (\`${c.id.slice(0, 8)}\`) | ${fmtNum(c.requests)} | ${fmtTok(c.peakContextTokens)} (${c.peakContextPct}%) | ${fmtPct(c.warmCacheHitRate)} | ${c.avgTokensPerSec ?? "\u2014"} |`
+        `| ${title} (\`${c.id.slice(0, 8)}\`) | ${fmtNum(c.requests)} | ${subCol} | ${fmtTok(c.peakContextTokens)} (${c.peakContextPct}%) | ${fmtPct(c.warmCacheHitRate)} | ${c.avgTokensPerSec ?? "\u2014"} |`
       );
     }
   }

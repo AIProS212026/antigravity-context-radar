@@ -6,8 +6,8 @@ An Antigravity **skill + plugin** that monitors **token speed (`tok/s`)**, **con
 
 - **Interactive MCP App Dashboard** (`open_usage_monitor`):
   - Open from the side pane `+` menu, the left sidebar, or by asking Antigravity in chat.
-  - KPI cards for **Token Speed (`avg` / `median` / `peak tok/s`)**, **Context Window (`tokens` + `%` fill)**, **Cache Efficiency (`warm` vs `overall` hit rate + reset count)**, and **Request Counts (`requests`, `turns`, `tool calls`, `compactions`)**.
-  - Inline SVG charts for per-request context growth/cache split and token speed, plus model breakdown, searchable conversation list, and request timeline.
+  - KPI cards for **Token Speed (`avg` / `median` / `peak tok/s`)**, **Context Window (`tokens` + `%` fill)**, **Cache Efficiency (`warm` vs `overall` hit rate + reset count)**, **Request Counts (`requests`, `turns`, `tool calls`, `compactions`)**, and **Subagents (`runs`, `requests`, `% share`, `output`, `tok/s`)**.
+  - Inline SVG charts for per-request context growth/cache split and token speed, plus **Subagents** breakdown & drill-down tab, parent conversation subagent rollups, model breakdown, searchable conversation list, and request timeline.
 - **Chat Report Tool & CLI** (`get_usage_report` / `skills/usage-monitor/scripts/usage_report.mjs`):
   - Query metrics in markdown or JSON (`--days 7`, `--all`, `--conversation <id>`, `--json`).
 - **Lightweight Timing Hooks** (`PreInvocation` + `Stop`):

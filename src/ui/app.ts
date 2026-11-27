@@ -28,6 +28,20 @@ type RequestRecord = {
 type ConversationSummary = {
   id: string;
   title: string;
+  isSubagent: boolean;
+  parentConversationId: string | null;
+  parentTitle: string | null;
+  rootConversationId: string;
+  subagentRole: string | null;
+  subagentType: string | null;
+  subagentCount: number;
+  subagentRequests: number;
+  subagentOutputTokens: number;
+  subagentCacheReadTokens: number;
+  subagentUncachedInputTokens: number;
+  subagentToolCalls: number;
+  totalRequestsWithSubagents: number;
+  totalOutputTokensWithSubagents: number;
   updatedAt: string;
   requests: number;
   compactionRequests: number;
@@ -71,6 +85,23 @@ type ModelBreakdown = {
   peakTokensPerSec: number | null;
 };
 
+type SubagentTypeBreakdown = {
+  type: string;
+  runs: number;
+  requests: number;
+  uncachedInputTokens: number;
+  cacheReadTokens: number;
+  totalPromptTokens: number;
+  outputTokens: number;
+  cacheHitRate: number;
+  peakContextTokens: number;
+  contextWindow: number;
+  peakContextPct: number;
+  avgTokensPerSec: number | null;
+  medianTokensPerSec: number | null;
+  peakTokensPerSec: number | null;
+};
+
 type UsagePayload = {
   generatedAt: string;
   timeframeDays: number;
@@ -97,11 +128,49 @@ type UsagePayload = {
     speedSampleCount: number;
     hookSpeedSampleCount: number;
     transcriptSpeedSampleCount: number;
+    mainConversations: number;
+    subagentRuns: number;
+    mainRequests: number;
+    subagentRequests: number;
+    subagentRequestShare: number;
+    mainOutputTokens: number;
+    subagentOutputTokens: number;
+    subagentToolCalls: number;
+    subagentCacheHitRate: number;
+    subagentWarmCacheHitRate: number;
+    subagentAvgTokensPerSec: number | null;
+    subagentPeakContextTokens: number;
+  };
+  subagents: {
+    summary: {
+      runs: number;
+      requests: number;
+      compactionRequests: number;
+      toolCalls: number;
+      uncachedInputTokens: number;
+      cacheReadTokens: number;
+      totalPromptTokens: number;
+      outputTokens: number;
+      cacheHitRate: number;
+      warmCacheHitRate: number;
+      cacheResets: number;
+      peakContextTokens: number;
+      peakContextWindow: number;
+      peakContextPct: number;
+      avgTokensPerSec: number | null;
+      medianTokensPerSec: number | null;
+      peakTokensPerSec: number | null;
+      shareOfRequests: number;
+      shareOfOutputTokens: number;
+    };
+    byType: SubagentTypeBreakdown[];
+    runs: ConversationSummary[];
   };
   byModel: ModelBreakdown[];
   conversations: ConversationSummary[];
   selectedConversation:
     | (ConversationSummary & {
+        childSubagents: ConversationSummary[];
         timelineTotal: number;
         timelineTruncated: boolean;
         timeline: RequestRecord[];
@@ -109,14 +178,16 @@ type UsagePayload = {
     | null;
 };
 
-const app = new App({ name: 'Usage Monitor', version: '1.0.0' }, {});
+const app = new App({ name: 'Usage Monitor', version: '1.1.0' }, {});
 
 let data: UsagePayload | null = null;
 let scope: 'global' | 'conversation' = 'global';
-let activeTab: 'overview' | 'conversations' | 'timeline' = 'overview';
+let activeTab: 'overview' | 'subagents' | 'conversations' | 'timeline' = 'overview';
 let selectedDays = 7;
 let selectedConvId: string | null = null;
 let searchQuery = '';
+let subagentSearchQuery = '';
+let includeSubagentsInConvTab = false;
 let autoRefresh = false;
 let autoTimer: number | null = null;
 let inFlight = false;
@@ -214,6 +285,13 @@ async function refreshData(days = selectedDays, convId = selectedConvId) {
     inFlight = false;
     render();
   }
+}
+
+function selectConversation(id: string, tab: 'overview' | 'timeline' = 'timeline') {
+  selectedConvId = id;
+  scope = 'conversation';
+  activeTab = tab;
+  void refreshData(selectedDays, id);
 }
 
 function toggleAutoRefresh() {
@@ -315,6 +393,50 @@ function renderSpeedChart(timeline: RequestRecord[]): string {
   </svg>`;
 }
 
+function renderSubagentCard(sel: UsagePayload['selectedConversation']): string {
+  if (!data) return '';
+  if (scope === 'conversation' && sel) {
+    if (sel.isSubagent) {
+      return `
+        <div class="card">
+          <div class="card-label"><span>Subagent</span><span class="badge ok">${esc(sel.subagentType || 'subagent')}</span></div>
+          <div class="card-value" style="font-size:15px;line-height:1.25">${esc(sel.subagentRole || sel.title)}</div>
+          <div class="card-sub">
+            ${
+              sel.parentConversationId
+                ? `<button type="button" class="btn-outline" data-parent-id="${esc(sel.parentConversationId)}">&larr; Parent: ${esc(sel.parentTitle || sel.parentConversationId.slice(0, 8))}</button>`
+                : 'Parent conversation unknown'
+            }
+          </div>
+        </div>
+      `;
+    }
+    return `
+      <div class="card">
+        <div class="card-label"><span>Subagents</span><span class="badge">${fmtNum(sel.subagentCount)} runs</span></div>
+        <div class="card-value">+${fmtNum(sel.subagentRequests)} <span style="font-size:13px;font-weight:500;color:var(--text-secondary)">req</span></div>
+        <div class="card-sub">Combined: ${fmtNum(sel.totalRequestsWithSubagents)} req &middot; +${fmtTok(sel.subagentOutputTokens)} out</div>
+      </div>
+    `;
+  }
+
+  const subSum = data.subagents?.summary || {
+    runs: data.summary.subagentRuns,
+    requests: data.summary.subagentRequests,
+    shareOfRequests: data.summary.subagentRequestShare,
+    outputTokens: data.summary.subagentOutputTokens,
+    avgTokensPerSec: data.summary.subagentAvgTokensPerSec,
+  };
+
+  return `
+    <div class="card">
+      <div class="card-label"><span>Subagents</span><span class="badge">${fmtPct(subSum.shareOfRequests)} of req</span></div>
+      <div class="card-value">${fmtNum(subSum.runs)} <span style="font-size:13px;font-weight:500;color:var(--text-secondary)">runs</span></div>
+      <div class="card-sub">${fmtNum(subSum.requests)} req &middot; ${fmtTok(subSum.outputTokens)} out &middot; ${subSum.avgTokensPerSec ?? '—'} tok/s</div>
+    </div>
+  `;
+}
+
 function render() {
   const root = document.getElementById('root');
   if (!root) return;
@@ -345,7 +467,8 @@ function render() {
     scope === 'conversation' && sel ? sel.currentContextWindow : data.summary.peakContextWindow;
   const ctxPct =
     scope === 'conversation' && sel ? sel.currentContextPct : data.summary.peakContextPct;
-  const ctxBarColor = ctxPct >= 80 ? 'var(--danger)' : ctxPct >= 60 ? 'var(--warning)' : 'var(--accent-text)';
+  const ctxBarColor =
+    ctxPct >= 80 ? 'var(--danger)' : ctxPct >= 60 ? 'var(--warning)' : 'var(--accent-text)';
   const cacheOverall =
     scope === 'conversation' && sel ? sel.cacheHitRate : data.summary.overallCacheHitRate;
   const speedBadge =
@@ -353,17 +476,37 @@ function render() {
       ? `<span class="badge ok">hook (${activeMetrics.hookSpeedSampleCount})</span>`
       : `<span class="badge">est (${activeMetrics.transcriptSpeedSampleCount})</span>`;
 
-  const filteredConvs = data.conversations.filter((c) => {
+  const baseConvs = includeSubagentsInConvTab
+    ? data.conversations
+    : data.conversations.filter((c) => !c.isSubagent);
+  const filteredConvs = baseConvs.filter((c) => {
     if (!searchQuery.trim()) return true;
     const q = searchQuery.toLowerCase();
     return (
       c.title.toLowerCase().includes(q) ||
       c.id.toLowerCase().includes(q) ||
+      (c.subagentType || '').toLowerCase().includes(q) ||
       c.models.some((m) => m.toLowerCase().includes(q))
     );
   });
 
+  const subRuns = data.subagents?.runs || [];
+  const subByType = data.subagents?.byType || [];
+  const filteredSubs = subRuns.filter((s) => {
+    if (!subagentSearchQuery.trim()) return true;
+    const q = subagentSearchQuery.toLowerCase();
+    return (
+      s.title.toLowerCase().includes(q) ||
+      (s.subagentRole || '').toLowerCase().includes(q) ||
+      (s.subagentType || '').toLowerCase().includes(q) ||
+      (s.parentTitle || '').toLowerCase().includes(q) ||
+      s.id.toLowerCase().includes(q) ||
+      s.models.some((m) => m.toLowerCase().includes(q))
+    );
+  });
+
   const timeline = sel?.timeline || [];
+  const mainConvCount = data.summary.mainConversations ?? data.conversations.filter((c) => !c.isSubagent).length;
 
   root.innerHTML = `
     <div class="header">
@@ -402,11 +545,20 @@ function render() {
         ${data.conversations
           .map(
             (c) =>
-              `<option value="${esc(c.id)}" ${sel && c.id === sel.id ? 'selected' : ''}>${esc(c.title)} (${c.requests} req)</option>`,
+              `<option value="${esc(c.id)}" ${sel && c.id === sel.id ? 'selected' : ''}>${c.isSubagent ? '[Subagent] ' : ''}${esc(c.title)} (${c.requests} req)</option>`,
           )
           .join('')}
       </select>
     </div>
+
+    ${
+      scope === 'conversation' && sel?.isSubagent && sel.parentConversationId
+        ? `<div class="scope-bar">
+            <span class="badge ok">Subagent: ${esc(sel.subagentType || 'subagent')}</span>
+            <button type="button" class="btn-outline" data-parent-id="${esc(sel.parentConversationId)}">&larr; Back to Parent: ${esc(sel.parentTitle || sel.parentConversationId.slice(0, 8))}</button>
+          </div>`
+        : ''
+    }
 
     <div class="kpi-grid">
       <div class="card">
@@ -433,11 +585,14 @@ function render() {
         <div class="card-value">${fmtNum(activeMetrics.requests)}</div>
         <div class="card-sub">${fmtNum(activeMetrics.toolCalls)} tool calls &middot; ${fmtNum(activeMetrics.compactionRequests)} compactions</div>
       </div>
+
+      ${renderSubagentCard(sel)}
     </div>
 
     <div class="tabs">
       <button type="button" data-tab="overview" class="${activeTab === 'overview' ? 'active' : ''}">Overview</button>
-      <button type="button" data-tab="conversations" class="${activeTab === 'conversations' ? 'active' : ''}">Conversations (${data.conversations.length})</button>
+      <button type="button" data-tab="subagents" class="${activeTab === 'subagents' ? 'active' : ''}">Subagents (${data.summary.subagentRuns ?? subRuns.length})</button>
+      <button type="button" data-tab="conversations" class="${activeTab === 'conversations' ? 'active' : ''}">Conversations (${includeSubagentsInConvTab ? data.conversations.length : mainConvCount})</button>
       <button type="button" data-tab="timeline" class="${activeTab === 'timeline' ? 'active' : ''}">Timeline (${sel ? sel.timelineTotal : 0})</button>
     </div>
 
@@ -467,6 +622,49 @@ function render() {
           ${renderSpeedChart(timeline)}
         </div>
       </div>
+
+      ${
+        sel && sel.childSubagents?.length
+          ? `
+        <div class="panel">
+          <div class="panel-title">
+            <span>Spawned Subagents (${sel.childSubagents.length})</span>
+            <span class="badge">+${fmtNum(sel.subagentRequests)} req &middot; +${fmtTok(sel.subagentOutputTokens)} out</span>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Role / Type</th>
+                  <th class="num">Req</th>
+                  <th class="num">Tools</th>
+                  <th class="num">Peak Ctx</th>
+                  <th class="num">Warm Cache</th>
+                  <th class="num">Avg tok/s</th>
+                  <th class="num">Output</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${sel.childSubagents
+                  .map(
+                    (ch) => `<tr class="clickable" data-conv-id="${esc(ch.id)}">
+                      <td><div>${esc(ch.subagentRole || ch.title)}</div><div class="mono" style="font-size:10.5px;color:var(--text-tertiary)">${esc(ch.subagentType || 'subagent')} &middot; ${esc(ch.id.slice(0, 8))} &middot; ${esc(ch.models.join(', '))}</div></td>
+                      <td class="num">${fmtNum(ch.requests)}</td>
+                      <td class="num">${fmtNum(ch.toolCalls)}</td>
+                      <td class="num">${fmtTok(ch.peakContextTokens)} (${ch.peakContextPct}%)</td>
+                      <td class="num">${fmtPct(ch.warmCacheHitRate)}</td>
+                      <td class="num">${ch.avgTokensPerSec ?? '—'}</td>
+                      <td class="num">${fmtTok(ch.outputTokens)}</td>
+                    </tr>`,
+                  )
+                  .join('')}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      `
+          : ''
+      }
 
       <div class="panel">
         <div class="panel-title"><span>Model Breakdown</span></div>
@@ -512,12 +710,112 @@ function render() {
     }
 
     ${
+      activeTab === 'subagents'
+        ? `
+      <div class="panel">
+        <div class="panel-title"><span>Subagent Breakdown by Type</span></div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Type</th>
+                <th class="num">Runs</th>
+                <th class="num">Req</th>
+                <th class="num">Output</th>
+                <th class="num">Cache Hit</th>
+                <th class="num">Peak Ctx</th>
+                <th class="num">Avg tok/s</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${
+                subByType.length
+                  ? subByType
+                      .map(
+                        (t) => `<tr>
+                    <td class="mono">${esc(t.type)}</td>
+                    <td class="num">${fmtNum(t.runs)}</td>
+                    <td class="num">${fmtNum(t.requests)}</td>
+                    <td class="num">${fmtTok(t.outputTokens)}</td>
+                    <td class="num">${fmtPct(t.cacheHitRate)}</td>
+                    <td class="num">${fmtTok(t.peakContextTokens)} (${t.peakContextPct}%)</td>
+                    <td class="num">${t.avgTokensPerSec ?? '—'}</td>
+                  </tr>`,
+                      )
+                      .join('')
+                  : '<tr><td colspan="7" class="empty">No subagent runs recorded in this window.</td></tr>'
+              }
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-title">
+          <span>Subagent Runs (${filteredSubs.length})</span>
+          <input type="search" id="sub-search" placeholder="Filter by role, type, parent, or model..." value="${esc(subagentSearchQuery)}" />
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Role / Type</th>
+                <th>Parent</th>
+                <th class="num">Req</th>
+                <th class="num">Tools</th>
+                <th class="num">Peak Ctx</th>
+                <th class="num">Warm Cache</th>
+                <th class="num">Avg tok/s</th>
+                <th class="num">Output</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${
+                filteredSubs.length
+                  ? filteredSubs
+                      .map(
+                        (s) => `<tr class="clickable ${sel && s.id === sel.id ? 'selected-row' : ''}" data-conv-id="${esc(s.id)}">
+                    <td>
+                      <div>${esc(s.subagentRole || s.title)} <span class="badge">${esc(s.subagentType || 'subagent')}</span></div>
+                      <div class="mono" style="font-size:10.5px;color:var(--text-tertiary)">${esc(s.id.slice(0, 8))} &middot; ${esc(s.models.join(', '))}</div>
+                    </td>
+                    <td>${
+                      s.parentConversationId
+                        ? `<button type="button" class="btn-outline" data-parent-id="${esc(s.parentConversationId)}">${esc(s.parentTitle || s.parentConversationId.slice(0, 8))}</button>`
+                        : '—'
+                    }</td>
+                    <td class="num">${fmtNum(s.requests)}</td>
+                    <td class="num">${fmtNum(s.toolCalls)}</td>
+                    <td class="num">${fmtTok(s.peakContextTokens)} (${s.peakContextPct}%)</td>
+                    <td class="num">${fmtPct(s.warmCacheHitRate)}</td>
+                    <td class="num">${s.avgTokensPerSec ?? '—'}</td>
+                    <td class="num">${fmtTok(s.outputTokens)}</td>
+                  </tr>`,
+                      )
+                      .join('')
+                  : '<tr><td colspan="8" class="empty">No matching subagent runs.</td></tr>'
+              }
+            </tbody>
+          </table>
+        </div>
+      </div>
+    `
+        : ''
+    }
+
+    ${
       activeTab === 'conversations'
         ? `
       <div class="panel">
         <div class="panel-title">
           <span>Conversations</span>
-          <input type="search" id="conv-search" placeholder="Filter by title, ID, or model..." value="${esc(searchQuery)}" />
+          <div class="controls">
+            <label style="display:inline-flex;align-items:center;gap:5px;font-size:11.5px;font-weight:500;color:var(--text-secondary);cursor:pointer">
+              <input type="checkbox" id="chk-include-subagents" ${includeSubagentsInConvTab ? 'checked' : ''} />
+              Include subagents
+            </label>
+            <input type="search" id="conv-search" placeholder="Filter by title, ID, or model..." value="${esc(searchQuery)}" />
+          </div>
         </div>
         <div class="table-wrap">
           <table>
@@ -539,7 +837,14 @@ function render() {
                   ? filteredConvs
                       .map(
                         (c) => `<tr class="clickable ${sel && c.id === sel.id ? 'selected-row' : ''}" data-conv-id="${esc(c.id)}">
-                    <td><div>${esc(c.title)}</div><div class="mono" style="font-size:10.5px;color:var(--text-tertiary)">${esc(c.id.slice(0, 8))} &middot; ${esc(c.models.join(', '))}</div></td>
+                    <td>
+                      <div>
+                        ${esc(c.title)}
+                        ${c.isSubagent ? `<span class="badge ok">SUBAGENT: ${esc(c.subagentType || 'subagent')}</span>` : ''}
+                        ${!c.isSubagent && c.subagentCount > 0 ? `<span class="badge">+${c.subagentCount} sub (+${fmtNum(c.subagentRequests)} req)</span>` : ''}
+                      </div>
+                      <div class="mono" style="font-size:10.5px;color:var(--text-tertiary)">${esc(c.id.slice(0, 8))} &middot; ${esc(c.models.join(', '))}</div>
+                    </td>
                     <td class="num">${fmtNum(c.requests)}</td>
                     <td class="num">${fmtNum(c.userTurns)}</td>
                     <td class="num">${fmtTok(c.peakContextTokens)} (${c.peakContextPct}%)</td>
@@ -636,7 +941,7 @@ function render() {
   root.querySelectorAll<HTMLButtonElement>('button[data-tab]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const t = btn.dataset.tab;
-      if (t === 'overview' || t === 'conversations' || t === 'timeline') {
+      if (t === 'overview' || t === 'subagents' || t === 'conversations' || t === 'timeline') {
         activeTab = t;
         render();
       }
@@ -653,9 +958,12 @@ function render() {
 
   document.getElementById('conv-select')?.addEventListener('change', (ev) => {
     const val = (ev.target as HTMLSelectElement).value;
-    selectedConvId = val;
-    scope = 'conversation';
-    void refreshData(selectedDays, val);
+    selectConversation(val, activeTab === 'timeline' ? 'timeline' : 'overview');
+  });
+
+  document.getElementById('chk-include-subagents')?.addEventListener('change', (ev) => {
+    includeSubagentsInConvTab = (ev.target as HTMLInputElement).checked;
+    render();
   });
 
   const searchInput = document.getElementById('conv-search') as HTMLInputElement | null;
@@ -672,14 +980,34 @@ function render() {
     });
   }
 
+  const subSearchInput = document.getElementById('sub-search') as HTMLInputElement | null;
+  if (subSearchInput) {
+    subSearchInput.addEventListener('input', () => {
+      subagentSearchQuery = subSearchInput.value;
+      const pos = subSearchInput.selectionStart ?? subagentSearchQuery.length;
+      render();
+      const restored = document.getElementById('sub-search') as HTMLInputElement | null;
+      if (restored) {
+        restored.focus();
+        restored.setSelectionRange(pos, pos);
+      }
+    });
+  }
+
+  root.querySelectorAll<HTMLButtonElement>('button[data-parent-id]').forEach((btn) => {
+    btn.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      const pid = btn.dataset.parentId;
+      if (!pid) return;
+      selectConversation(pid, 'overview');
+    });
+  });
+
   root.querySelectorAll<HTMLTableRowElement>('tr[data-conv-id]').forEach((row) => {
     row.addEventListener('click', () => {
       const id = row.dataset.convId || null;
       if (!id) return;
-      selectedConvId = id;
-      scope = 'conversation';
-      activeTab = 'timeline';
-      void refreshData(selectedDays, id);
+      selectConversation(id, 'timeline');
     });
   });
 }

@@ -1,0 +1,68 @@
+---
+name: usage-monitor
+description: >-
+  Monitor Antigravity token speed (tok/s), context window usage, prompt cache
+  hit rate, and request counts across current and historical conversations. Use
+  when the user asks for usage telemetry, token throughput/speed, context
+  window fill, cache efficiency/resets, request counts, model breakdowns, or
+  wants to open the live Usage Monitor dashboard.
+---
+
+# Usage Monitor
+
+Track Antigravity **token speed (`tok/s`)**, **context window usage**, **prompt
+cache efficiency**, and **request counts** across active and historical
+conversations.
+
+## When to Use Which Interface
+
+1. **Interactive Live Dashboard (Default for visual/live monitoring)**:
+   - Call the MCP tool `open_usage_monitor` (accepts optional `days` and
+     `conversationId`).
+   - It renders an interactive MCP App dashboard in the side pane (or inline),
+     and users can also open **Usage Monitor** anytime from the side pane `+`
+     menu or the left sidebar.
+   - After calling `open_usage_monitor`, keep your chat summary concise — avoid
+     repeating huge raw tables that the dashboard already shows.
+
+2. **Text / Markdown Summary in Chat (Quick metrics or CLI)**:
+   - Call `get_usage_report` (optional `days`, `conversationId`) when the user
+     wants a concise markdown report directly in chat without opening the side
+     pane.
+   - If the MCP server is unavailable, run the standalone CLI helper with
+     `agy-node`:
+     ```powershell
+     agy-node ./scripts/usage_report.mjs --days 7
+     agy-node ./scripts/usage_report.mjs --conversation <conversation-id>
+     agy-node ./scripts/usage_report.mjs --days 7 --json
+     ```
+
+## Metric Definitions
+
+- **Context Tokens (`contextTokens`)**: `input_tokens + cache_read_tokens` for
+  a single `PLANNER_RESPONSE` request, representing the total prompt context
+  sent to the model. Displayed against the estimated model context window
+  (`1M` for `gemini-*`, `200k` for `claude-*`, `gpt-*`, `o1`/`o3`/`o4`).
+- **Cache Hit Rate**:
+  - **Overall Cache Hit Rate**: `sum(cache_read_tokens) / sum(contextTokens)`.
+  - **Warm Cache Hit Rate**: Same ratio computed over requests after request `#1`
+    in each conversation, excluding cold-start misses so you can see true
+    steady-state caching efficiency.
+  - **Cache Reset Detection**: Flags requests after index `0` where prior
+    context exceeded `5,000` tokens and `cache_read_tokens` dropped to `0` or
+    below `50%` of the previous request's cached tokens (annotated as
+    `model_switch`, `compaction`, or `ttl_or_prefix_change`).
+- **Token Speed (`tok/s`)**:
+  - **`hook` (Exact)**: Measured from the plugin's lightweight `PreInvocation`
+    and `Stop` hooks (`timings.jsonl`), or `PreInvocation` to the following step
+    timestamp on tool-calling turns.
+  - **`transcript` (Estimated)**: For historical turns without hook logs,
+    measured from `PLANNER_RESPONSE.created_at` to the next step's `created_at`
+    within the same user turn (excludes user idle time).
+  - Samples with `output_tokens <= 0` or duration outside `[0.1s, 300s]` are
+    excluded from speed averages so instant/empty steps or stalled runs do not
+    skew `tok/s`.
+- **Request Counts**:
+  - Counts every `PLANNER_RESPONSE` model invocation separately from
+    `CHECKPOINT` compaction requests (`compactionRequests`), user turns
+    (`USER_INPUT`), and emitted `tool_calls`.

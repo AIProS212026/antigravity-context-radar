@@ -1,0 +1,18 @@
+{
+  "usage-monitor-timing": {
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "agy-node hooks/record_timing.mjs",
+        "timeout": 5
+      }
+    ],
+    "Stop": [
+      {
+        "type": "command",
+        "command": "agy-node hooks/record_timing.mjs",
+        "timeout": 5
+      }
+    ]
+  }
+}

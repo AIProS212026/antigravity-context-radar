@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" fill="none">
+  <defs>
+    <linearGradient id="bg" x1="16" y1="16" x2="112" y2="112" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1E293B"/>
+      <stop offset="100%" stop-color="#0F172A"/>
+    </linearGradient>
+    <linearGradient id="arc" x1="28" y1="80" x2="100" y2="44" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#38BDF8"/>
+      <stop offset="55%" stop-color="#22D3EE"/>
+      <stop offset="100%" stop-color="#34D399"/>
+    </linearGradient>
+  </defs>
+  <!-- ~10% transparent margin around 104x104 badge -->
+  <rect x="12" y="12" width="104" height="104" rx="24" fill="url(#bg)" stroke="#38BDF8" stroke-opacity="0.35" stroke-width="2.5"/>
+  <!-- Gauge background arc -->
+  <path d="M 33 78 A 34 34 0 1 1 95 78" stroke="#334155" stroke-width="9" stroke-linecap="round"/>
+  <!-- Active telemetry gauge arc -->
+  <path d="M 33 78 A 34 34 0 0 1 88 41" stroke="url(#arc)" stroke-width="9" stroke-linecap="round"/>
+  <!-- Speed sparkline / pulse inside gauge -->
+  <path d="M 36 86 L 50 86 L 57 70 L 66 93 L 75 77 L 82 86 L 92 86" stroke="#38BDF8" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- Gauge needle -->
+  <path d="M 64 62 L 82 46" stroke="#F8FAFC" stroke-width="4.5" stroke-linecap="round"/>
+  <circle cx="64" cy="62" r="5.5" fill="#F8FAFC" stroke="#0F172A" stroke-width="2"/>
+  <!-- Status dot -->
+  <circle cx="94" cy="34" r="5" fill="#34D399"/>
+</svg>

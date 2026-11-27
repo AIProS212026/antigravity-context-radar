@@ -1,0 +1,53 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import esbuild from 'esbuild';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const root = path.resolve(__dirname, '..');
+const distDir = path.join(root, 'dist');
+const skillScriptsDir = path.join(root, 'skills', 'usage-monitor', 'scripts');
+
+fs.mkdirSync(distDir, { recursive: true });
+fs.mkdirSync(skillScriptsDir, { recursive: true });
+
+// 1. Bundle browser UI and inject into self-contained dist/app.html
+const uiResult = await esbuild.build({
+  entryPoints: [path.join(root, 'src', 'ui', 'app.ts')],
+  bundle: true,
+  write: false,
+  format: 'iife',
+  platform: 'browser',
+  target: 'es2020',
+  minify: true,
+});
+
+const bundledJs = uiResult.outputFiles[0].text.replace(/<\/script/gi, '<\\/script');
+const templateHtml = fs.readFileSync(path.join(root, 'src', 'ui', 'template.html'), 'utf8');
+const finalHtml = templateHtml.replace(
+  '<!-- __INLINE_SCRIPT__ -->',
+  `<script>\n${bundledJs}\n</script>`,
+);
+fs.writeFileSync(path.join(distDir, 'app.html'), finalHtml, 'utf8');
+
+// 2. Bundle MCP server to dist/server.cjs (no runtime node_modules required)
+await esbuild.build({
+  entryPoints: [path.join(root, 'src', 'server.mjs')],
+  outfile: path.join(distDir, 'server.cjs'),
+  bundle: true,
+  format: 'cjs',
+  platform: 'node',
+  target: 'node20',
+});
+
+// 3. Bundle standalone CLI helper into skills/usage-monitor/scripts/usage_report.mjs
+await esbuild.build({
+  entryPoints: [path.join(root, 'src', 'cli.mjs')],
+  outfile: path.join(skillScriptsDir, 'usage_report.mjs'),
+  bundle: true,
+  format: 'esm',
+  platform: 'node',
+  target: 'node20',
+});
+
+console.log('Built dist/app.html, dist/server.cjs, and skills/usage-monitor/scripts/usage_report.mjs');

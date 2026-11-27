@@ -26,8 +26,16 @@ const bundledJs = uiResult.outputFiles[0].text.replace(/<\/script/gi, '<\\/scrip
 const templateHtml = fs.readFileSync(path.join(root, 'src', 'ui', 'template.html'), 'utf8');
 const finalHtml = templateHtml.replace(
   '<!-- __INLINE_SCRIPT__ -->',
-  `<script>\n${bundledJs}\n</script>`,
+  () => `<script>\n${bundledJs}\n</script>`,
 );
+if (finalHtml.includes('<!-- __INLINE_SCRIPT__ -->')) {
+  throw new Error('Build verification failed: placeholder token still present in dist/app.html');
+}
+const scriptMatch = finalHtml.match(/<script>\n([\s\S]*)\n<\/script>/);
+if (!scriptMatch) {
+  throw new Error('Build verification failed: inline <script> tag missing in dist/app.html');
+}
+new Function(scriptMatch[1]);
 fs.writeFileSync(path.join(distDir, 'app.html'), finalHtml, 'utf8');
 
 // 2. Bundle MCP server to dist/server.cjs (no runtime node_modules required)

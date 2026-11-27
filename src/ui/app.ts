@@ -665,9 +665,19 @@ app.onhostcontextchanged = (ctx) => {
 };
 
 async function init() {
-  await app.connect();
-  applyContextTheme(app.getHostContext());
-  render();
+  try {
+    await app.connect();
+    applyContextTheme(app.getHostContext());
+    render();
+    window.setTimeout(() => {
+      if (!data && !inFlight) {
+        void refreshData(selectedDays, selectedConvId);
+      }
+    }, 800);
+  } catch (err) {
+    lastError = err instanceof Error ? err.message : String(err);
+    render();
+  }
 }
 
 void init();

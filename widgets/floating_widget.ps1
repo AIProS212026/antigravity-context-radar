@@ -1,0 +1,386 @@
+param(
+    [Parameter(Mandatory = $true)][string]$ApiBase,
+    [Parameter(Mandatory = $true)][string]$Token,
+    [Parameter(Mandatory = $true)][string]$DataDir
+)
+
+$ErrorActionPreference = "SilentlyContinue"
+Add-Type -AssemblyName PresentationFramework
+Add-Type -AssemblyName PresentationCore
+Add-Type -AssemblyName WindowsBase
+
+if (-not (Test-Path $DataDir)) {
+    New-Item -ItemType Directory -Force -Path $DataDir | Out-Null
+}
+
+$PidFile = Join-Path $DataDir "floating_widget.pid"
+$PosFile = Join-Path $DataDir "widget_pos.json"
+[System.IO.File]::WriteAllText($PidFile, [string]$PID)
+
+[xml]$xaml = @"
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Usage Monitor HUD"
+        WindowStyle="None"
+        AllowsTransparency="True"
+        Background="Transparent"
+        ShowInTaskbar="False"
+        SizeToContent="WidthAndHeight"
+        Topmost="True"
+        ResizeMode="NoResize">
+  <Border x:Name="RootBorder"
+          CornerRadius="14"
+          BorderThickness="1"
+          Background="#E60F172A"
+          BorderBrush="#5538BDF8"
+          Padding="10,7"
+          Cursor="SizeAll">
+    <Border.Effect>
+      <DropShadowEffect Color="#000000" BlurRadius="16" ShadowDepth="3" Opacity="0.35"/>
+    </Border.Effect>
+
+    <Grid>
+      <!-- PILL VIEW -->
+      <StackPanel x:Name="PillView" Orientation="Horizontal" VerticalAlignment="Center" Visibility="Visible">
+        <Ellipse x:Name="PillDot" Width="8" Height="8" Fill="#10B981" Margin="0,0,7,0" VerticalAlignment="Center"/>
+        <TextBlock x:Name="PillSpeed" Text="-- tok/s" FontFamily="Segoe UI" FontSize="12" FontWeight="SemiBold" Foreground="#F8FAFC" VerticalAlignment="Center" Margin="0,0,10,0"/>
+        <TextBlock x:Name="PillCtx" Text="Ctx --%" FontFamily="Segoe UI" FontSize="12" FontWeight="SemiBold" Foreground="#38BDF8" VerticalAlignment="Center" Margin="0,0,10,0"/>
+        <TextBlock x:Name="PillCache" Text="Cache --%" FontFamily="Segoe UI" FontSize="12" Foreground="#10B981" VerticalAlignment="Center" Margin="0,0,10,0"/>
+        <TextBlock x:Name="PillReq" Text="Req --" FontFamily="Segoe UI" FontSize="12" Foreground="#94A3B8" VerticalAlignment="Center" Margin="0,0,8,0"/>
+        <Button x:Name="BtnExpand" Content="+" ToolTip="Expand to Card" Width="22" Height="22" FontSize="12" FontWeight="Bold"
+                Background="#273449" Foreground="#F8FAFC" BorderThickness="0" Cursor="Hand" Margin="2,0,3,0"/>
+        <Button x:Name="BtnClosePill" Content="x" ToolTip="Close Floating HUD" Width="22" Height="22" FontSize="11" FontWeight="Bold"
+                Background="#273449" Foreground="#94A3B8" BorderThickness="0" Cursor="Hand"/>
+      </StackPanel>
+
+      <!-- CARD VIEW -->
+      <StackPanel x:Name="CardView" Width="290" Visibility="Collapsed">
+        <Grid Margin="0,0,0,4">
+          <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="Auto"/>
+            <ColumnDefinition Width="*"/>
+            <ColumnDefinition Width="Auto"/>
+            <ColumnDefinition Width="Auto"/>
+            <ColumnDefinition Width="Auto"/>
+          </Grid.ColumnDefinitions>
+          <Ellipse x:Name="CardDot" Grid.Column="0" Width="8" Height="8" Fill="#10B981" VerticalAlignment="Center" Margin="0,0,6,0"/>
+          <TextBlock x:Name="CardTitle" Grid.Column="1" Text="Usage Monitor" FontFamily="Segoe UI" FontSize="12.5" FontWeight="Bold" Foreground="#F8FAFC" VerticalAlignment="Center"/>
+          <Border x:Name="CardScopeBadge" Grid.Column="2" CornerRadius="8" Background="#273449" Padding="6,1" Margin="0,0,5,0" VerticalAlignment="Center">
+            <TextBlock x:Name="CardScopeText" Text="Conv" FontFamily="Segoe UI" FontSize="10" FontWeight="SemiBold" Foreground="#94A3B8"/>
+          </Border>
+          <Button x:Name="BtnCollapse" Grid.Column="3" Content="-" ToolTip="Collapse to Pill" Width="22" Height="20" FontSize="12" FontWeight="Bold"
+                  Background="#273449" Foreground="#F8FAFC" BorderThickness="0" Cursor="Hand" Margin="0,0,3,0"/>
+          <Button x:Name="BtnCloseCard" Grid.Column="4" Content="x" ToolTip="Close Floating HUD" Width="22" Height="20" FontSize="11" FontWeight="Bold"
+                  Background="#273449" Foreground="#94A3B8" BorderThickness="0" Cursor="Hand"/>
+        </Grid>
+
+        <TextBlock x:Name="CardConv" Text="Loading..." FontFamily="Segoe UI" FontSize="11" Foreground="#94A3B8" TextTrimming="CharacterEllipsis" Margin="0,0,0,7"/>
+
+        <Grid>
+          <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="*"/>
+            <ColumnDefinition Width="*"/>
+          </Grid.ColumnDefinitions>
+          <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+          </Grid.RowDefinitions>
+
+          <Border x:Name="Tile1" Grid.Row="0" Grid.Column="0" CornerRadius="8" Background="#1E293B" Padding="8,6" Margin="0,0,4,4">
+            <StackPanel>
+              <TextBlock x:Name="Lbl1" Text="SPEED" FontSize="9.5" FontWeight="Bold" Foreground="#94A3B8"/>
+              <TextBlock x:Name="CardSpeed" Text="-- tok/s" FontSize="14" FontWeight="Bold" Foreground="#F8FAFC" Margin="0,1,0,0"/>
+            </StackPanel>
+          </Border>
+
+          <Border x:Name="Tile2" Grid.Row="0" Grid.Column="1" CornerRadius="8" Background="#1E293B" Padding="8,6" Margin="4,0,0,4">
+            <StackPanel>
+              <TextBlock x:Name="Lbl2" Text="CONTEXT" FontSize="9.5" FontWeight="Bold" Foreground="#94A3B8"/>
+              <TextBlock x:Name="CardCtx" Text="--%" FontSize="14" FontWeight="Bold" Foreground="#38BDF8" Margin="0,1,0,2"/>
+              <Border Height="4" CornerRadius="2" Background="#334155">
+                <Border x:Name="CardCtxBar" HorizontalAlignment="Left" Width="10" Height="4" CornerRadius="2" Background="#38BDF8"/>
+              </Border>
+            </StackPanel>
+          </Border>
+
+          <Border x:Name="Tile3" Grid.Row="1" Grid.Column="0" CornerRadius="8" Background="#1E293B" Padding="8,6" Margin="0,4,4,0">
+            <StackPanel>
+              <TextBlock x:Name="Lbl3" Text="WARM CACHE" FontSize="9.5" FontWeight="Bold" Foreground="#94A3B8"/>
+              <TextBlock x:Name="CardCache" Text="--%" FontSize="14" FontWeight="Bold" Foreground="#10B981" Margin="0,1,0,0"/>
+            </StackPanel>
+          </Border>
+
+          <Border x:Name="Tile4" Grid.Row="1" Grid.Column="1" CornerRadius="8" Background="#1E293B" Padding="8,6" Margin="4,4,0,0">
+            <StackPanel>
+              <TextBlock x:Name="Lbl4" Text="REQUESTS" FontSize="9.5" FontWeight="Bold" Foreground="#94A3B8"/>
+              <TextBlock x:Name="CardReq" Text="--" FontSize="14" FontWeight="Bold" Foreground="#F8FAFC" Margin="0,1,0,0"/>
+            </StackPanel>
+          </Border>
+        </Grid>
+      </StackPanel>
+    </Grid>
+  </Border>
+</Window>
+"@
+
+$reader = New-Object System.Xml.XmlNodeReader $xaml
+$window = [Windows.Markup.XamlReader]::Load($reader)
+
+$RootBorder = $window.FindName("RootBorder")
+$PillView = $window.FindName("PillView")
+$CardView = $window.FindName("CardView")
+$PillDot = $window.FindName("PillDot")
+$PillSpeed = $window.FindName("PillSpeed")
+$PillCtx = $window.FindName("PillCtx")
+$PillCache = $window.FindName("PillCache")
+$PillReq = $window.FindName("PillReq")
+$BtnExpand = $window.FindName("BtnExpand")
+$BtnClosePill = $window.FindName("BtnClosePill")
+
+$CardDot = $window.FindName("CardDot")
+$CardTitle = $window.FindName("CardTitle")
+$CardScopeBadge = $window.FindName("CardScopeBadge")
+$CardScopeText = $window.FindName("CardScopeText")
+$BtnCollapse = $window.FindName("BtnCollapse")
+$BtnCloseCard = $window.FindName("BtnCloseCard")
+$CardConv = $window.FindName("CardConv")
+$CardSpeed = $window.FindName("CardSpeed")
+$CardCtx = $window.FindName("CardCtx")
+$CardCtxBar = $window.FindName("CardCtxBar")
+$CardCache = $window.FindName("CardCache")
+$CardReq = $window.FindName("CardReq")
+$Tile1 = $window.FindName("Tile1")
+$Tile2 = $window.FindName("Tile2")
+$Tile3 = $window.FindName("Tile3")
+$Tile4 = $window.FindName("Tile4")
+$Lbl1 = $window.FindName("Lbl1")
+$Lbl2 = $window.FindName("Lbl2")
+$Lbl3 = $window.FindName("Lbl3")
+$Lbl4 = $window.FindName("Lbl4")
+
+function New-Brush([string]$hex) {
+    $conv = New-Object System.Windows.Media.BrushConverter
+    return $conv.ConvertFromString($hex)
+}
+
+function Format-Tok([double]$n) {
+    if ($n -ge 1000000) { return ("{0:N2}M" -f ($n / 1000000)) }
+    if ($n -ge 1000) { return ("{0:N1}k" -f ($n / 1000)) }
+    return [string][Math]::Round($n)
+}
+
+$script:CurrentMode = "pill"
+$script:LastServerMode = ""
+$script:FailCount = 0
+
+function Set-ViewMode([string]$mode) {
+    $script:CurrentMode = $mode
+    if ($mode -eq "card") {
+        $PillView.Visibility = [System.Windows.Visibility]::Collapsed
+        $CardView.Visibility = [System.Windows.Visibility]::Visible
+        $RootBorder.CornerRadius = New-Object System.Windows.CornerRadius(14)
+        $RootBorder.Padding = New-Object System.Windows.Thickness(12, 10, 12, 10)
+    } else {
+        $PillView.Visibility = [System.Windows.Visibility]::Visible
+        $CardView.Visibility = [System.Windows.Visibility]::Collapsed
+        $RootBorder.CornerRadius = New-Object System.Windows.CornerRadius(18)
+        $RootBorder.Padding = New-Object System.Windows.Thickness(11, 6, 11, 6)
+    }
+}
+
+function Apply-WidgetTheme([string]$themeName, [double]$ctxPct, [double]$warnPct, [double]$dangerPct) {
+    $isLight = ($themeName -eq "light")
+    if ($isLight) {
+        $RootBorder.Background = New-Brush "#F5FFFFFF"
+        $RootBorder.BorderBrush = New-Brush "#440284C7"
+        $fgMain = New-Brush "#0F172A"
+        $fgSub = New-Brush "#475569"
+        $tileBg = New-Brush "#F1F5F9"
+        $btnBg = New-Brush "#E2E8F0"
+        $accent = New-Brush "#0284C7"
+    } else {
+        $RootBorder.Background = New-Brush "#EA0F172A"
+        $RootBorder.BorderBrush = New-Brush "#5538BDF8"
+        $fgMain = New-Brush "#F8FAFC"
+        $fgSub = New-Brush "#94A3B8"
+        $tileBg = New-Brush "#1E293B"
+        $btnBg = New-Brush "#273449"
+        $accent = New-Brush "#38BDF8"
+    }
+
+    $ctxBrush = $accent
+    if ($ctxPct -ge $dangerPct) {
+        $ctxBrush = New-Brush "#EF4444"
+    } elseif ($ctxPct -ge $warnPct) {
+        $ctxBrush = New-Brush "#F59E0B"
+    }
+
+    $PillSpeed.Foreground = $fgMain
+    $PillReq.Foreground = $fgSub
+    $PillCtx.Foreground = $ctxBrush
+    $CardTitle.Foreground = $fgMain
+    $CardConv.Foreground = $fgSub
+    $CardSpeed.Foreground = $fgMain
+    $CardReq.Foreground = $fgMain
+    $CardCtx.Foreground = $ctxBrush
+    $CardCtxBar.Background = $ctxBrush
+
+    $CardScopeBadge.Background = $btnBg
+    $CardScopeText.Foreground = $fgSub
+    $BtnExpand.Background = $btnBg
+    $BtnExpand.Foreground = $fgMain
+    $BtnClosePill.Background = $btnBg
+    $BtnClosePill.Foreground = $fgSub
+    $BtnCollapse.Background = $btnBg
+    $BtnCollapse.Foreground = $fgMain
+    $BtnCloseCard.Background = $btnBg
+    $BtnCloseCard.Foreground = $fgSub
+
+    $Tile1.Background = $tileBg
+    $Tile2.Background = $tileBg
+    $Tile3.Background = $tileBg
+    $Tile4.Background = $tileBg
+    $Lbl1.Foreground = $fgSub
+    $Lbl2.Foreground = $fgSub
+    $Lbl3.Foreground = $fgSub
+    $Lbl4.Foreground = $fgSub
+}
+
+# Restore saved window position or place top-right of primary work area
+$workArea = [System.Windows.SystemParameters]::WorkArea
+$restoredPos = $false
+if (Test-Path $PosFile) {
+    try {
+        $posObj = Get-Content $PosFile -Raw | ConvertFrom-Json
+        if ($null -ne $posObj.left -and $null -ne $posObj.top) {
+            $left = [double]$posObj.left
+            $top = [double]$posObj.top
+            if ($left -ge $workArea.Left -and $left -le ($workArea.Right - 80) -and $top -ge $workArea.Top -and $top -le ($workArea.Bottom - 40)) {
+                $window.Left = $left
+                $window.Top = $top
+                $restoredPos = $true
+            }
+        }
+    } catch {}
+}
+if (-not $restoredPos) {
+    $window.Left = [Math]::Max($workArea.Left + 16, $workArea.Right - 460)
+    $window.Top = $workArea.Top + 18
+}
+
+$RootBorder.Add_MouseLeftButtonDown({
+    param($sender, $e)
+    if ($e.ChangedButton -eq [System.Windows.Input.MouseButton]::Left) {
+        try { $window.DragMove() } catch {}
+    }
+})
+
+$RootBorder.Add_MouseLeftButtonUp({
+    try {
+        $posJson = @{ left = [Math]::Round($window.Left); top = [Math]::Round($window.Top) } | ConvertTo-Json -Compress
+        [System.IO.File]::WriteAllText($PosFile, $posJson)
+    } catch {}
+})
+
+$BtnExpand.Add_Click({ Set-ViewMode "card" })
+$BtnCollapse.Add_Click({ Set-ViewMode "pill" })
+$BtnClosePill.Add_Click({ $window.Close() })
+$BtnCloseCard.Add_Click({ $window.Close() })
+
+$window.Add_Closed({
+    try {
+        if (Test-Path $PidFile) {
+            $stored = (Get-Content $PidFile -Raw).Trim()
+            if ($stored -eq [string]$PID) {
+                Remove-Item -Force -Path $PidFile -ErrorAction SilentlyContinue
+            }
+        }
+    } catch {}
+})
+
+$timer = New-Object System.Windows.Threading.DispatcherTimer
+$timer.Interval = [TimeSpan]::FromSeconds(5)
+
+$RefreshHud = {
+    try {
+        $hud = Invoke-RestMethod -Method Get -Uri "$ApiBase/api/hud" -Headers @{ "x-um-token" = $Token } -TimeoutSec 2
+        $script:FailCount = 0
+
+        $s = $hud.settings
+        if ($null -ne $s) {
+            if ($null -ne $s.floatingAlwaysOnTop) {
+                $window.Topmost = [bool]$s.floatingAlwaysOnTop
+            }
+            if ($null -ne $s.floatingOpacity) {
+                $op = [double]$s.floatingOpacity
+                if ($op -ge 0.55 -and $op -le 1.0) { $window.Opacity = $op }
+            }
+            if ($null -ne $s.floatingMode -and $s.floatingMode -ne $script:LastServerMode) {
+                $script:LastServerMode = [string]$s.floatingMode
+                Set-ViewMode ([string]$s.floatingMode)
+            }
+            if ($null -ne $s.autoRefreshSeconds) {
+                $secs = [Math]::Max(3, [int]$s.autoRefreshSeconds)
+                if ([int]$timer.Interval.TotalSeconds -ne $secs) {
+                    $timer.Interval = [TimeSpan]::FromSeconds($secs)
+                }
+            }
+        }
+
+        $spd = "--"
+        if ($null -ne $hud.avgTokensPerSec) { $spd = [string]$hud.avgTokensPerSec }
+        $ctxPct = 0.0
+        if ($null -ne $hud.contextPct) { $ctxPct = [double]$hud.contextPct }
+        $ctxTok = Format-Tok ([double]$hud.contextTokens)
+        $cachePct = [Math]::Round(([double]$hud.warmCacheHitRate) * 100, 1)
+        $reqText = [string]$hud.requests
+        if ([int]$hud.subagentRequests -gt 0) {
+            $reqText = ("{0} (+{1}s)" -f $hud.mainRequests, $hud.subagentRequests)
+        }
+
+        $PillSpeed.Text = "$spd tok/s"
+        $PillCtx.Text = ("Ctx {0}% ({1})" -f $ctxPct, $ctxTok)
+        $PillCache.Text = ("Cache {0}%" -f $cachePct)
+        $PillReq.Text = ("Req {0}" -f $hud.requests)
+
+        $CardConv.Text = [string]$hud.activeTitle
+        if ([string]$hud.scope -eq "global") { $CardScopeText.Text = "All" } else { $CardScopeText.Text = "Conv" }
+        $CardSpeed.Text = "$spd tok/s"
+        $CardCtx.Text = ("{0}% ({1})" -f $ctxPct, $ctxTok)
+        $CardCache.Text = ("{0}%" -f $cachePct)
+        $CardReq.Text = $reqText
+
+        $barWidth = [Math]::Max(4, [Math]::Min(122, ($ctxPct / 100.0) * 122.0))
+        $CardCtxBar.Width = $barWidth
+
+        $themeName = "dark"
+        if ($null -ne $s -and $null -ne $s.theme) { $themeName = [string]$s.theme }
+        $warnPct = 70.0
+        $dangerPct = 85.0
+        if ($null -ne $s -and $null -ne $s.contextWarningPct) { $warnPct = [double]$s.contextWarningPct }
+        if ($null -ne $s -and $null -ne $s.contextDangerPct) { $dangerPct = [double]$s.contextDangerPct }
+        Apply-WidgetTheme $themeName $ctxPct $warnPct $dangerPct
+
+        if ($hud.timingHookActive) {
+            $dotBrush = New-Brush "#10B981"
+        } else {
+            $dotBrush = New-Brush "#38BDF8"
+        }
+        $PillDot.Fill = $dotBrush
+        $CardDot.Fill = $dotBrush
+    } catch {
+        $script:FailCount = $script:FailCount + 1
+        if ($script:FailCount -ge 5) {
+            $timer.Stop()
+            $window.Close()
+        }
+    }
+}
+
+$timer.Add_Tick($RefreshHud)
+$window.Add_Loaded({
+    & $RefreshHud
+    $timer.Start()
+})
+
+$window.ShowDialog() | Out-Null

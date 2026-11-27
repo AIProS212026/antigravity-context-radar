@@ -12,7 +12,7 @@ for f in plugin.json mcp_config.json hooks.json README.md; do
   fi
 done
 
-for d in assets hooks skills dist; do
+for d in assets hooks skills dist widgets; do
   rm -rf "${TARGET_DIR:?}/${d}"
   if [ -d "${REPO_ROOT}/${d}" ]; then
     cp -R "${REPO_ROOT}/${d}" "${TARGET_DIR}/${d}"

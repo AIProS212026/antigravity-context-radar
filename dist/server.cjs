@@ -18011,6 +18011,9 @@ var DEFAULT_SETTINGS = {
   contextWarningPct: 70,
   contextDangerPct: 85,
   floatingAlwaysOnTop: true,
+  floatingMode: "pill",
+  floatingOpacity: 0.94,
+  floatingScope: "conversation",
   sounds: {
     enabled: true,
     volume: 0.6,
@@ -18024,6 +18027,8 @@ var DEFAULT_SETTINGS = {
 var VALID_THEMES = /* @__PURE__ */ new Set(["auto", "light", "dark"]);
 var VALID_REFRESH_SECS = /* @__PURE__ */ new Set([3, 5, 10, 30]);
 var VALID_TIMEFRAMES = /* @__PURE__ */ new Set([1, 7, 30, 0]);
+var VALID_FLOATING_MODES = /* @__PURE__ */ new Set(["pill", "card"]);
+var VALID_FLOATING_SCOPES = /* @__PURE__ */ new Set(["conversation", "global"]);
 function resolveDataDir(dataDir = null) {
   return dataDir || process.env.PLUGIN_DATA || import_node_path2.default.join(import_node_os2.default.homedir(), ".gemini", "antigravity", "plugin_data", "usage-monitor");
 }
@@ -18045,6 +18050,9 @@ function normalizeSettings(raw = {}) {
   const contextDangerPct = Math.round(
     clamp(src.contextDangerPct, minDanger, 100, Math.max(minDanger, DEFAULT_SETTINGS.contextDangerPct))
   );
+  const floatingMode = VALID_FLOATING_MODES.has(src.floatingMode) ? src.floatingMode : DEFAULT_SETTINGS.floatingMode;
+  const floatingScope = VALID_FLOATING_SCOPES.has(src.floatingScope) ? src.floatingScope : DEFAULT_SETTINGS.floatingScope;
+  const floatingOpacity = Math.round(clamp(src.floatingOpacity, 0.55, 1, DEFAULT_SETTINGS.floatingOpacity) * 100) / 100;
   const vol = clamp(rawSounds.volume, 0, 1, DEFAULT_SETTINGS.sounds.volume);
   return {
     theme,
@@ -18056,6 +18064,9 @@ function normalizeSettings(raw = {}) {
     contextWarningPct,
     contextDangerPct,
     floatingAlwaysOnTop: typeof src.floatingAlwaysOnTop === "boolean" ? src.floatingAlwaysOnTop : DEFAULT_SETTINGS.floatingAlwaysOnTop,
+    floatingMode,
+    floatingOpacity,
+    floatingScope,
     sounds: {
       enabled: typeof rawSounds.enabled === "boolean" ? rawSounds.enabled : DEFAULT_SETTINGS.sounds.enabled,
       volume: Math.round(vol * 100) / 100,
@@ -18225,10 +18236,34 @@ var activeFloatingServer = null;
 function findBrowserExecutable() {
   if (process.platform === "win32") {
     const candidates = [
-      import_node_path4.default.join(process.env["ProgramFiles(x86)"] || "C:\\Program Files (x86)", "Microsoft", "Edge", "Application", "msedge.exe"),
-      import_node_path4.default.join(process.env.ProgramFiles || "C:\\Program Files", "Microsoft", "Edge", "Application", "msedge.exe"),
-      import_node_path4.default.join(process.env.ProgramFiles || "C:\\Program Files", "Google", "Chrome", "Application", "chrome.exe"),
-      import_node_path4.default.join(process.env["ProgramFiles(x86)"] || "C:\\Program Files (x86)", "Google", "Chrome", "Application", "chrome.exe")
+      import_node_path4.default.join(
+        process.env["ProgramFiles(x86)"] || "C:\\Program Files (x86)",
+        "Microsoft",
+        "Edge",
+        "Application",
+        "msedge.exe"
+      ),
+      import_node_path4.default.join(
+        process.env.ProgramFiles || "C:\\Program Files",
+        "Microsoft",
+        "Edge",
+        "Application",
+        "msedge.exe"
+      ),
+      import_node_path4.default.join(
+        process.env.ProgramFiles || "C:\\Program Files",
+        "Google",
+        "Chrome",
+        "Application",
+        "chrome.exe"
+      ),
+      import_node_path4.default.join(
+        process.env["ProgramFiles(x86)"] || "C:\\Program Files (x86)",
+        "Google",
+        "Chrome",
+        "Application",
+        "chrome.exe"
+      )
     ];
     for (const p of candidates) {
       if (import_node_fs4.default.existsSync(p)) return p;
@@ -18321,6 +18356,58 @@ function sendJson(res, status, obj) {
   });
   res.end(body);
 }
+function buildHudPayload(dataDir) {
+  const settings = loadSettings(dataDir);
+  const data = collectUsageData({
+    days: settings.defaultTimeframeDays,
+    dataDir
+  });
+  const sel = data.selectedConversation;
+  const useConv = settings.floatingScope === "conversation" && Boolean(sel);
+  const target = useConv ? sel : data.summary;
+  return {
+    settings,
+    scope: useConv ? "conversation" : "global",
+    activeTitle: useConv && sel ? sel.title : `All (${data.totalConversationsScanned})`,
+    requests: useConv && sel ? sel.totalRequestsWithSubagents : data.summary.requests,
+    mainRequests: target.requests,
+    subagentRuns: useConv && sel ? sel.subagentCount : data.summary.subagentRuns,
+    subagentRequests: useConv && sel ? sel.subagentRequests : data.summary.subagentRequests,
+    avgTokensPerSec: target.avgTokensPerSec,
+    contextTokens: useConv && sel ? sel.currentContextTokens : data.summary.peakContextTokens,
+    contextWindow: useConv && sel ? sel.currentContextWindow : data.summary.peakContextWindow,
+    contextPct: useConv && sel ? sel.currentContextPct : data.summary.peakContextPct,
+    warmCacheHitRate: target.warmCacheHitRate,
+    cacheResets: target.cacheResets,
+    timingHookActive: data.timingHookActive,
+    updatedAt: data.generatedAt
+  };
+}
+function closeFloatingWidget(dataDir = null) {
+  const dir = resolveDataDir(dataDir);
+  const pidFile = import_node_path4.default.join(dir, "floating_widget.pid");
+  if (!import_node_fs4.default.existsSync(pidFile)) {
+    return { closed: false, reason: "not_running" };
+  }
+  let closed = false;
+  try {
+    const pid = Number(import_node_fs4.default.readFileSync(pidFile, "utf8").trim());
+    if (Number.isInteger(pid) && pid > 0) {
+      try {
+        process.kill(pid);
+        closed = true;
+      } catch {
+        closed = false;
+      }
+    }
+  } catch {
+  }
+  try {
+    import_node_fs4.default.unlinkSync(pidFile);
+  } catch {
+  }
+  return { closed };
+}
 async function ensureFloatingServer({ dataDir = null, readAppHtml: readAppHtml2 }) {
   if (activeFloatingServer) return activeFloatingServer;
   const dir = resolveDataDir(dataDir);
@@ -18350,6 +18437,10 @@ async function ensureFloatingServer({ dataDir = null, readAppHtml: readAppHtml2 
       }
       if (req.headers["x-um-token"] !== token) {
         sendJson(res, 403, { error: "Forbidden: missing or invalid x-um-token" });
+        return;
+      }
+      if (req.method === "GET" && pathname === "/api/hud") {
+        sendJson(res, 200, buildHudPayload(dir));
         return;
       }
       if (req.method === "GET" && pathname === "/api/usage") {
@@ -18407,6 +18498,7 @@ async function ensureFloatingServer({ dataDir = null, readAppHtml: readAppHtml2 
     port,
     token,
     url,
+    apiBase: `http://127.0.0.1:${port}`,
     close: () => new Promise((resolve) => {
       srv.close(() => {
         if (activeFloatingServer?.port === port) activeFloatingServer = null;
@@ -18416,10 +18508,50 @@ async function ensureFloatingServer({ dataDir = null, readAppHtml: readAppHtml2 
   };
   return activeFloatingServer;
 }
-async function launchFloatingWindow({ dataDir = null, readAppHtml: readAppHtml2 }) {
+async function launchFloatingWindow({
+  dataDir = null,
+  readAppHtml: readAppHtml2,
+  pluginRoot = null,
+  mode = "widget"
+}) {
   const dir = resolveDataDir(dataDir);
   const settings = loadSettings(dir);
   const srv = await ensureFloatingServer({ dataDir: dir, readAppHtml: readAppHtml2 });
+  const rootDir = pluginRoot || import_node_path4.default.resolve(__dirname, "..");
+  const widgetScript = import_node_path4.default.join(rootDir, "widgets", "floating_widget.ps1");
+  if (process.platform === "win32" && mode !== "window" && import_node_fs4.default.existsSync(widgetScript)) {
+    closeFloatingWidget(dir);
+    import_node_fs4.default.mkdirSync(dir, { recursive: true });
+    const child = (0, import_node_child_process2.spawn)(
+      "powershell.exe",
+      [
+        "-NoProfile",
+        "-NonInteractive",
+        "-WindowStyle",
+        "Hidden",
+        "-STA",
+        "-ExecutionPolicy",
+        "Bypass",
+        "-File",
+        widgetScript,
+        "-ApiBase",
+        srv.apiBase,
+        "-Token",
+        srv.token,
+        "-DataDir",
+        dir
+      ],
+      { detached: true, stdio: "ignore", windowsHide: true }
+    );
+    child.unref();
+    return {
+      launched: true,
+      mode: "widget",
+      widgetType: "wpf-floating-hud",
+      url: srv.url,
+      alwaysOnTop: settings.floatingAlwaysOnTop
+    };
+  }
   const browser = findBrowserExecutable();
   if (browser) {
     const profileDir = import_node_path4.default.join(dir, "float-profile");
@@ -18454,6 +18586,7 @@ async function launchFloatingWindow({ dataDir = null, readAppHtml: readAppHtml2 
   }
   return {
     launched: true,
+    mode: "window",
     url: srv.url,
     browser: browser ? import_node_path4.default.basename(browser) : "default-browser",
     alwaysOnTop: settings.floatingAlwaysOnTop
@@ -18471,13 +18604,14 @@ function getDataDirArg(argv) {
   return process.env.PLUGIN_DATA || null;
 }
 var DATA_DIR = resolveDataDir(getDataDirArg(process.argv.slice(2)));
+var PLUGIN_ROOT = import_node_path5.default.resolve(__dirname, "..");
 function readAppHtml() {
   const overridePath = process.env.USAGE_MONITOR_APP_HTML;
   const htmlPath = overridePath || import_node_path5.default.join(__dirname, "app.html");
   return import_node_fs5.default.readFileSync(htmlPath, "utf8");
 }
 var server = new Server(
-  { name: "usage-monitor", version: "1.2.0" },
+  { name: "usage-monitor", version: "1.3.0" },
   { capabilities: { tools: {}, resources: {} } }
 );
 var INPUT_SCHEMA = {
@@ -18525,19 +18659,38 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
     {
       name: "open_usage_monitor",
       title: "Usage Monitor",
-      description: "Open the interactive Usage Monitor dashboard showing token speed (tok/s), context window usage, prompt cache hit rate, request counts, subagents, themes, and sound settings.",
+      description: "Open the interactive Usage Monitor dashboard showing token speed (tok/s), context window usage, prompt cache hit rate, request counts, subagents, themes, sound settings, and floating HUD controls.",
       inputSchema: INPUT_SCHEMA,
       _meta: {
         ui: { resourceUri: APP_URI },
         "com.google.antigravity/ui": {
-          entrypoints: [{ type: "aux_pane", title: "Usage Monitor" }]
+          entrypoints: [
+            { type: "aux_pane", title: "Usage Monitor" },
+            { type: "global", title: "Usage Monitor" }
+          ]
         }
       }
     },
     {
       name: "open_floating_monitor",
       title: "Open Floating Usage Monitor",
-      description: "Launch the Usage Monitor in a standalone floating desktop panel window (chromeless Edge/Chrome app window with live auto-refresh, themes, sound alerts, and optional always-on-top pin).",
+      description: "Launch the frameless always-on-top Floating Usage Monitor HUD object (Pill or Card overlay on Windows, or standalone window fallback).",
+      inputSchema: {
+        type: "object",
+        properties: {
+          mode: {
+            type: "string",
+            enum: ["widget", "window"],
+            description: "widget (default frameless HUD overlay) or window (standalone browser window)."
+          }
+        },
+        additionalProperties: false
+      }
+    },
+    {
+      name: "close_floating_monitor",
+      title: "Close Floating Usage Monitor",
+      description: "Close the running frameless Floating Usage Monitor HUD object.",
       inputSchema: {
         type: "object",
         properties: {},
@@ -18562,7 +18715,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
     {
       name: "save_usage_settings",
       title: "Save Usage Settings",
-      description: "App-only tool to persist theme, sound, threshold, and panel preferences.",
+      description: "App-only tool to persist theme, sound, threshold, and floating HUD preferences.",
       inputSchema: {
         type: "object",
         properties: {
@@ -18595,12 +18748,26 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
   const name = request.params.name;
   const args = request.params.arguments || {};
   if (name === "open_floating_monitor") {
-    const res = await launchFloatingWindow({ dataDir: DATA_DIR, readAppHtml });
+    const mode = args.mode === "window" ? "window" : "widget";
+    const res = await launchFloatingWindow({
+      dataDir: DATA_DIR,
+      readAppHtml,
+      pluginRoot: PLUGIN_ROOT,
+      mode
+    });
+    const desc = res.mode === "widget" ? `Launched frameless Floating Usage Monitor HUD (${res.widgetType})${res.alwaysOnTop ? " [Always on Top]" : ""}.` : `Launched Floating Usage Monitor window in ${res.browser} (${res.url})${res.alwaysOnTop ? " [Always on Top]" : ""}.`;
+    return {
+      content: [{ type: "text", text: desc }],
+      structuredContent: res
+    };
+  }
+  if (name === "close_floating_monitor") {
+    const res = closeFloatingWidget(DATA_DIR);
     return {
       content: [
         {
           type: "text",
-          text: `Launched floating Usage Monitor panel in ${res.browser} (${res.url})${res.alwaysOnTop ? " [Always on Top]" : ""}.`
+          text: res.closed ? "Closed Floating Usage Monitor HUD." : "Floating Usage Monitor HUD was not running."
         }
       ],
       structuredContent: res
@@ -18619,7 +18786,9 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
     const vol = args.volume !== void 0 ? Number(args.volume) : settings2.sounds.volume;
     const result = playSystemSound(args.kind || "turn_complete", { dataDir: DATA_DIR, volume: vol });
     return {
-      content: [{ type: "text", text: result.ok ? `Played ${args.kind}` : `Sound error: ${result.error}` }],
+      content: [
+        { type: "text", text: result.ok ? `Played ${args.kind}` : `Sound error: ${result.error}` }
+      ],
       structuredContent: result
     };
   }

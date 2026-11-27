@@ -16,6 +16,9 @@ var DEFAULT_SETTINGS = {
   contextWarningPct: 70,
   contextDangerPct: 85,
   floatingAlwaysOnTop: true,
+  floatingMode: "pill",
+  floatingOpacity: 0.94,
+  floatingScope: "conversation",
   sounds: {
     enabled: true,
     volume: 0.6,
@@ -29,6 +32,8 @@ var DEFAULT_SETTINGS = {
 var VALID_THEMES = /* @__PURE__ */ new Set(["auto", "light", "dark"]);
 var VALID_REFRESH_SECS = /* @__PURE__ */ new Set([3, 5, 10, 30]);
 var VALID_TIMEFRAMES = /* @__PURE__ */ new Set([1, 7, 30, 0]);
+var VALID_FLOATING_MODES = /* @__PURE__ */ new Set(["pill", "card"]);
+var VALID_FLOATING_SCOPES = /* @__PURE__ */ new Set(["conversation", "global"]);
 function resolveDataDir(dataDir = null) {
   return dataDir || process.env.PLUGIN_DATA || path.join(os.homedir(), ".gemini", "antigravity", "plugin_data", "usage-monitor");
 }
@@ -50,6 +55,9 @@ function normalizeSettings(raw = {}) {
   const contextDangerPct = Math.round(
     clamp(src.contextDangerPct, minDanger, 100, Math.max(minDanger, DEFAULT_SETTINGS.contextDangerPct))
   );
+  const floatingMode = VALID_FLOATING_MODES.has(src.floatingMode) ? src.floatingMode : DEFAULT_SETTINGS.floatingMode;
+  const floatingScope = VALID_FLOATING_SCOPES.has(src.floatingScope) ? src.floatingScope : DEFAULT_SETTINGS.floatingScope;
+  const floatingOpacity = Math.round(clamp(src.floatingOpacity, 0.55, 1, DEFAULT_SETTINGS.floatingOpacity) * 100) / 100;
   const vol = clamp(rawSounds.volume, 0, 1, DEFAULT_SETTINGS.sounds.volume);
   return {
     theme,
@@ -61,6 +69,9 @@ function normalizeSettings(raw = {}) {
     contextWarningPct,
     contextDangerPct,
     floatingAlwaysOnTop: typeof src.floatingAlwaysOnTop === "boolean" ? src.floatingAlwaysOnTop : DEFAULT_SETTINGS.floatingAlwaysOnTop,
+    floatingMode,
+    floatingOpacity,
+    floatingScope,
     sounds: {
       enabled: typeof rawSounds.enabled === "boolean" ? rawSounds.enabled : DEFAULT_SETTINGS.sounds.enabled,
       volume: Math.round(vol * 100) / 100,

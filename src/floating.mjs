@@ -12,10 +12,34 @@ let activeFloatingServer = null;
 function findBrowserExecutable() {
   if (process.platform === 'win32') {
     const candidates = [
-      path.join(process.env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)', 'Microsoft', 'Edge', 'Application', 'msedge.exe'),
-      path.join(process.env.ProgramFiles || 'C:\\Program Files', 'Microsoft', 'Edge', 'Application', 'msedge.exe'),
-      path.join(process.env.ProgramFiles || 'C:\\Program Files', 'Google', 'Chrome', 'Application', 'chrome.exe'),
-      path.join(process.env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)', 'Google', 'Chrome', 'Application', 'chrome.exe'),
+      path.join(
+        process.env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)',
+        'Microsoft',
+        'Edge',
+        'Application',
+        'msedge.exe',
+      ),
+      path.join(
+        process.env.ProgramFiles || 'C:\\Program Files',
+        'Microsoft',
+        'Edge',
+        'Application',
+        'msedge.exe',
+      ),
+      path.join(
+        process.env.ProgramFiles || 'C:\\Program Files',
+        'Google',
+        'Chrome',
+        'Application',
+        'chrome.exe',
+      ),
+      path.join(
+        process.env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)',
+        'Google',
+        'Chrome',
+        'Application',
+        'chrome.exe',
+      ),
     ];
     for (const p of candidates) {
       if (fs.existsSync(p)) return p;
@@ -113,6 +137,63 @@ function sendJson(res, status, obj) {
   res.end(body);
 }
 
+function buildHudPayload(dataDir) {
+  const settings = loadSettings(dataDir);
+  const data = collectUsageData({
+    days: settings.defaultTimeframeDays,
+    dataDir,
+  });
+  const sel = data.selectedConversation;
+  const useConv = settings.floatingScope === 'conversation' && Boolean(sel);
+  const target = useConv ? sel : data.summary;
+
+  return {
+    settings,
+    scope: useConv ? 'conversation' : 'global',
+    activeTitle: useConv && sel ? sel.title : `All (${data.totalConversationsScanned})`,
+    requests: useConv && sel ? sel.totalRequestsWithSubagents : data.summary.requests,
+    mainRequests: target.requests,
+    subagentRuns: useConv && sel ? sel.subagentCount : data.summary.subagentRuns,
+    subagentRequests: useConv && sel ? sel.subagentRequests : data.summary.subagentRequests,
+    avgTokensPerSec: target.avgTokensPerSec,
+    contextTokens: useConv && sel ? sel.currentContextTokens : data.summary.peakContextTokens,
+    contextWindow: useConv && sel ? sel.currentContextWindow : data.summary.peakContextWindow,
+    contextPct: useConv && sel ? sel.currentContextPct : data.summary.peakContextPct,
+    warmCacheHitRate: target.warmCacheHitRate,
+    cacheResets: target.cacheResets,
+    timingHookActive: data.timingHookActive,
+    updatedAt: data.generatedAt,
+  };
+}
+
+export function closeFloatingWidget(dataDir = null) {
+  const dir = resolveDataDir(dataDir);
+  const pidFile = path.join(dir, 'floating_widget.pid');
+  if (!fs.existsSync(pidFile)) {
+    return { closed: false, reason: 'not_running' };
+  }
+  let closed = false;
+  try {
+    const pid = Number(fs.readFileSync(pidFile, 'utf8').trim());
+    if (Number.isInteger(pid) && pid > 0) {
+      try {
+        process.kill(pid);
+        closed = true;
+      } catch {
+        closed = false;
+      }
+    }
+  } catch {
+    // Ignore unreadable pid file.
+  }
+  try {
+    fs.unlinkSync(pidFile);
+  } catch {
+    // Ignore unlink failure.
+  }
+  return { closed };
+}
+
 export async function ensureFloatingServer({ dataDir = null, readAppHtml }) {
   if (activeFloatingServer) return activeFloatingServer;
 
@@ -149,10 +230,16 @@ export async function ensureFloatingServer({ dataDir = null, readAppHtml }) {
         return;
       }
 
+      if (req.method === 'GET' && pathname === '/api/hud') {
+        sendJson(res, 200, buildHudPayload(dir));
+        return;
+      }
+
       if (req.method === 'GET' && pathname === '/api/usage') {
         const settings = loadSettings(dir);
         const daysParam = reqUrl.searchParams.get('days');
-        const days = daysParam !== null && daysParam !== '' ? Number(daysParam) : settings.defaultTimeframeDays;
+        const days =
+          daysParam !== null && daysParam !== '' ? Number(daysParam) : settings.defaultTimeframeDays;
         const convId = reqUrl.searchParams.get('conversationId') || null;
         const data = collectUsageData({
           days: Number.isFinite(days) ? days : settings.defaultTimeframeDays,
@@ -211,6 +298,7 @@ export async function ensureFloatingServer({ dataDir = null, readAppHtml }) {
     port,
     token,
     url,
+    apiBase: `http://127.0.0.1:${port}`,
     close: () =>
       new Promise((resolve) => {
         srv.close(() => {
@@ -223,12 +311,55 @@ export async function ensureFloatingServer({ dataDir = null, readAppHtml }) {
   return activeFloatingServer;
 }
 
-export async function launchFloatingWindow({ dataDir = null, readAppHtml }) {
+export async function launchFloatingWindow({
+  dataDir = null,
+  readAppHtml,
+  pluginRoot = null,
+  mode = 'widget',
+}) {
   const dir = resolveDataDir(dataDir);
   const settings = loadSettings(dir);
   const srv = await ensureFloatingServer({ dataDir: dir, readAppHtml });
-  const browser = findBrowserExecutable();
 
+  const rootDir = pluginRoot || path.resolve(__dirname, '..');
+  const widgetScript = path.join(rootDir, 'widgets', 'floating_widget.ps1');
+
+  if (process.platform === 'win32' && mode !== 'window' && fs.existsSync(widgetScript)) {
+    closeFloatingWidget(dir);
+    fs.mkdirSync(dir, { recursive: true });
+    const child = spawn(
+      'powershell.exe',
+      [
+        '-NoProfile',
+        '-NonInteractive',
+        '-WindowStyle',
+        'Hidden',
+        '-STA',
+        '-ExecutionPolicy',
+        'Bypass',
+        '-File',
+        widgetScript,
+        '-ApiBase',
+        srv.apiBase,
+        '-Token',
+        srv.token,
+        '-DataDir',
+        dir,
+      ],
+      { detached: true, stdio: 'ignore', windowsHide: true },
+    );
+    child.unref();
+
+    return {
+      launched: true,
+      mode: 'widget',
+      widgetType: 'wpf-floating-hud',
+      url: srv.url,
+      alwaysOnTop: settings.floatingAlwaysOnTop,
+    };
+  }
+
+  const browser = findBrowserExecutable();
   if (browser) {
     const profileDir = path.join(dir, 'float-profile');
     fs.mkdirSync(profileDir, { recursive: true });
@@ -264,6 +395,7 @@ export async function launchFloatingWindow({ dataDir = null, readAppHtml }) {
 
   return {
     launched: true,
+    mode: 'window',
     url: srv.url,
     browser: browser ? path.basename(browser) : 'default-browser',
     alwaysOnTop: settings.floatingAlwaysOnTop,

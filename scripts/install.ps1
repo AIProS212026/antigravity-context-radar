@@ -12,7 +12,7 @@ foreach ($File in $RootFiles) {
     }
 }
 
-$SubDirs = @("assets", "hooks", "skills", "dist")
+$SubDirs = @("assets", "hooks", "skills", "dist", "widgets")
 foreach ($Dir in $SubDirs) {
     $SrcDir = Join-Path $RepoRoot $Dir
     $DstDir = Join-Path $TargetDir $Dir

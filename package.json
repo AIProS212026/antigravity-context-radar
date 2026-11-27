@@ -1,6 +1,6 @@
 {
   "name": "antigravity-usage-monitor",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "private": true,
   "type": "module",
   "description": "Antigravity Usage Monitor skill and plugin for token speed, context window, prompt cache efficiency, and request tracking.",

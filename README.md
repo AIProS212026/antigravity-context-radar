@@ -4,13 +4,13 @@ An Antigravity **skill + plugin** that monitors **token speed (`tok/s`)**, **con
 
 ## Features
 
-- **Side-Pane Dashboard (`open_usage_monitor`) & Floating Desktop Panel (`open_floating_monitor`)**:
-  - Open in Antigravity's top-right side pane (`+` menu → **Usage Monitor**) or click **Float** (or ask *"Open the floating Usage Monitor panel"*) to launch a standalone chromeless Edge/Chrome window with Compact HUD mode and Windows Always-on-Top pinning.
+- **Side-Pane, Left-Sidebar (`open_usage_monitor`) & Frameless Floating HUD Object (`open_floating_monitor` / `close_floating_monitor`)**:
+  - Open in Antigravity's top-right side pane (`+` menu → **Usage Monitor**), left sidebar, or click **Float** (or ask *"Open the floating Usage Monitor HUD"*) to launch a borderless, draggable, always-on-top Windows WPF HUD overlay (`Pill` or `Card` style, with standalone window fallback).
   - KPI cards for **Token Speed (`avg` / `median` / `peak tok/s`)**, **Context Window (`tokens` + `%` fill)**, **Cache Efficiency (`warm` vs `overall` hit rate + reset count)**, **Request Counts (`requests`, `turns`, `tool calls`, `compactions`)**, and **Subagents (`runs`, `requests`, `% share`, `output`, `tok/s`)**.
-  - Inline SVG charts for per-request context growth/cache split and token speed, plus **Subagents** breakdown & drill-down tab, parent conversation subagent rollups, model breakdown, searchable conversation list, and request timeline.
-- **Customization Settings & Themes (`${PLUGIN_DATA}/settings.json`)**:
+  - Inline SVG charts for per-request context growth/cache split and token speed, plus **Subagents** breakdown & drill-down tab, parent conversation subagent rollups, model breakdown, searchable conversation list, request timeline, and a dedicated **Settings** page.
+- **Dedicated Settings Page & Themes (`${PLUGIN_DATA}/settings.json`)**:
   - Switch live between **Auto (Host)**, **Light**, and **Dark** themes.
-  - Configure default timeframe, auto-refresh interval, compact HUD mode, and custom Context Warning/Danger thresholds.
+  - Configure Floating HUD style (`Pill` / `Card`), scope (`Active Conv` / `Global`), opacity (`55%–100%`), always-on-top, default timeframe, auto-refresh interval, compact HUD mode, and custom Context Warning/Danger thresholds.
 - **Task Sound Effects**:
   - Synthesized Web Audio cues + background OS WAV chimes (via `Stop` hook) for **Turn Complete**, **Error / Budget Alert**, **Context Threshold Crossed**, **Cache Reset Detected**, and **Subagent Completed**, with master mute, volume control, and **Test** buttons.
 - **Chat Report Tool & CLI** (`get_usage_report` / `skills/usage-monitor/scripts/usage_report.mjs`):

@@ -18,19 +18,22 @@ historical conversations.
 
 ## When to Use Which Interface
 
-1. **Floating Desktop Panel (`open_floating_monitor`)**:
-   - Call `open_floating_monitor` when the user asks for a **floating window /
-     floating panel / HUD** outside the sidebar.
-   - Launches a chromeless Edge/Chrome `--app=` window backed by a local
-     `127.0.0.1` loopback server with live auto-refresh, compact HUD mode,
-     themes, sound alerts, and optional Always-on-Top pinning.
-   - Users can also launch it anytime by clicking **Float** in the side-pane
-     dashboard header.
+1. **Frameless Floating HUD Object (`open_floating_monitor` / `close_floating_monitor`)**:
+   - Call `open_floating_monitor` when the user asks for a **floating object /
+     floating HUD / overlay** over their desktop or Antigravity window.
+   - On Windows, launches a borderless, transparent, draggable, always-on-top
+     WPF HUD overlay (`Pill` or `Card` style, configurable opacity & scope)
+     backed by a local `127.0.0.1` loopback `/api/hud` endpoint (`mode: "window"`
+     or non-Windows falls back to a standalone browser window).
+   - Call `close_floating_monitor` to dismiss the floating HUD, or manage it
+     from the **Settings** tab / header **Float** button.
 
-2. **Side-Pane Dashboard (`open_usage_monitor`)**:
+2. **Side-Pane & Left-Sidebar Dashboard (`open_usage_monitor`)**:
    - Call `open_usage_monitor` (accepts optional `days` and `conversationId`) to
      render the interactive MCP App dashboard in Antigravity's top-right side
-     pane (`+` menu → **Usage Monitor**).
+     pane (`+` menu → **Usage Monitor**) or left sidebar (**Usage Monitor**).
+   - Includes a dedicated **Settings** page (`Overview` | `Subagents` |
+     `Conversations` | `Timeline` | `Settings`).
    - After calling `open_usage_monitor`, keep your chat summary concise — avoid
      repeating huge raw tables that the dashboard already shows.
 

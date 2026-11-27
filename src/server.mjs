@@ -8,7 +8,7 @@ import {
   ListToolsRequestSchema,
   ReadResourceRequestSchema,
 } from '@modelcontextprotocol/sdk/types.js';
-import { launchFloatingWindow } from './floating.mjs';
+import { closeFloatingWidget, launchFloatingWindow } from './floating.mjs';
 import { collectUsageData, formatMarkdownReport } from './metrics.mjs';
 import { loadSettings, resolveDataDir, saveSettings } from './settings.mjs';
 import { SOUND_KINDS, playSystemSound } from './sound_wav.mjs';
@@ -25,6 +25,7 @@ function getDataDirArg(argv) {
 }
 
 const DATA_DIR = resolveDataDir(getDataDirArg(process.argv.slice(2)));
+const PLUGIN_ROOT = path.resolve(__dirname, '..');
 
 function readAppHtml() {
   const overridePath = process.env.USAGE_MONITOR_APP_HTML;
@@ -33,7 +34,7 @@ function readAppHtml() {
 }
 
 const server = new Server(
-  { name: 'usage-monitor', version: '1.2.0' },
+  { name: 'usage-monitor', version: '1.3.0' },
   { capabilities: { tools: {}, resources: {} } },
 );
 
@@ -86,12 +87,15 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
       name: 'open_usage_monitor',
       title: 'Usage Monitor',
       description:
-        'Open the interactive Usage Monitor dashboard showing token speed (tok/s), context window usage, prompt cache hit rate, request counts, subagents, themes, and sound settings.',
+        'Open the interactive Usage Monitor dashboard showing token speed (tok/s), context window usage, prompt cache hit rate, request counts, subagents, themes, sound settings, and floating HUD controls.',
       inputSchema: INPUT_SCHEMA,
       _meta: {
         ui: { resourceUri: APP_URI },
         'com.google.antigravity/ui': {
-          entrypoints: [{ type: 'aux_pane', title: 'Usage Monitor' }],
+          entrypoints: [
+            { type: 'aux_pane', title: 'Usage Monitor' },
+            { type: 'global', title: 'Usage Monitor' },
+          ],
         },
       },
     },
@@ -99,7 +103,23 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
       name: 'open_floating_monitor',
       title: 'Open Floating Usage Monitor',
       description:
-        'Launch the Usage Monitor in a standalone floating desktop panel window (chromeless Edge/Chrome app window with live auto-refresh, themes, sound alerts, and optional always-on-top pin).',
+        'Launch the frameless always-on-top Floating Usage Monitor HUD object (Pill or Card overlay on Windows, or standalone window fallback).',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          mode: {
+            type: 'string',
+            enum: ['widget', 'window'],
+            description: 'widget (default frameless HUD overlay) or window (standalone browser window).',
+          },
+        },
+        additionalProperties: false,
+      },
+    },
+    {
+      name: 'close_floating_monitor',
+      title: 'Close Floating Usage Monitor',
+      description: 'Close the running frameless Floating Usage Monitor HUD object.',
       inputSchema: {
         type: 'object',
         properties: {},
@@ -125,7 +145,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
     {
       name: 'save_usage_settings',
       title: 'Save Usage Settings',
-      description: 'App-only tool to persist theme, sound, threshold, and panel preferences.',
+      description: 'App-only tool to persist theme, sound, threshold, and floating HUD preferences.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -160,12 +180,32 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
   const args = request.params.arguments || {};
 
   if (name === 'open_floating_monitor') {
-    const res = await launchFloatingWindow({ dataDir: DATA_DIR, readAppHtml });
+    const mode = args.mode === 'window' ? 'window' : 'widget';
+    const res = await launchFloatingWindow({
+      dataDir: DATA_DIR,
+      readAppHtml,
+      pluginRoot: PLUGIN_ROOT,
+      mode,
+    });
+    const desc =
+      res.mode === 'widget'
+        ? `Launched frameless Floating Usage Monitor HUD (${res.widgetType})${res.alwaysOnTop ? ' [Always on Top]' : ''}.`
+        : `Launched Floating Usage Monitor window in ${res.browser} (${res.url})${res.alwaysOnTop ? ' [Always on Top]' : ''}.`;
+    return {
+      content: [{ type: 'text', text: desc }],
+      structuredContent: res,
+    };
+  }
+
+  if (name === 'close_floating_monitor') {
+    const res = closeFloatingWidget(DATA_DIR);
     return {
       content: [
         {
           type: 'text',
-          text: `Launched floating Usage Monitor panel in ${res.browser} (${res.url})${res.alwaysOnTop ? ' [Always on Top]' : ''}.`,
+          text: res.closed
+            ? 'Closed Floating Usage Monitor HUD.'
+            : 'Floating Usage Monitor HUD was not running.',
         },
       ],
       structuredContent: res,
@@ -186,7 +226,9 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
     const vol = args.volume !== undefined ? Number(args.volume) : settings.sounds.volume;
     const result = playSystemSound(args.kind || 'turn_complete', { dataDir: DATA_DIR, volume: vol });
     return {
-      content: [{ type: 'text', text: result.ok ? `Played ${args.kind}` : `Sound error: ${result.error}` }],
+      content: [
+        { type: 'text', text: result.ok ? `Played ${args.kind}` : `Sound error: ${result.error}` },
+      ],
       structuredContent: result,
     };
   }

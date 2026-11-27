@@ -1,8 +1,8 @@
 {
   "name": "usage-monitor",
   "displayName": "Usage Monitor",
-  "version": "1.2.0",
-  "description": "Monitor Antigravity token speed (tok/s), context window usage, prompt cache hit rate, request counts, and subagents with Light/Dark themes, task sound alerts, and a floating panel.",
+  "version": "1.3.0",
+  "description": "Monitor Antigravity token speed (tok/s), context window usage, prompt cache hit rate, request counts, and subagents with a dedicated Settings page, Light/Dark themes, task sound alerts, and a frameless floating HUD object.",
   "logo": "assets/logo.svg",
   "suggestedPrompts": [
     "Open the floating Usage Monitor panel",

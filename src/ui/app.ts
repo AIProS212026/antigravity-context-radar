@@ -113,6 +113,9 @@ export type UserSettings = {
   contextWarningPct: number;
   contextDangerPct: number;
   floatingAlwaysOnTop: boolean;
+  floatingMode: 'pill' | 'card';
+  floatingOpacity: number;
+  floatingScope: 'conversation' | 'global';
   sounds: {
     enabled: boolean;
     volume: number;
@@ -216,6 +219,9 @@ const DEFAULT_SETTINGS: UserSettings = {
   contextWarningPct: 70,
   contextDangerPct: 85,
   floatingAlwaysOnTop: true,
+  floatingMode: 'pill',
+  floatingOpacity: 0.94,
+  floatingScope: 'conversation',
   sounds: {
     enabled: true,
     volume: 0.6,
@@ -230,7 +236,7 @@ const DEFAULT_SETTINGS: UserSettings = {
 const standaloneCfg: StandaloneConfig | null =
   ((window as unknown as { __UM_STANDALONE__?: StandaloneConfig }).__UM_STANDALONE__) || null;
 
-const app = standaloneCfg ? null : new App({ name: 'Usage Monitor', version: '1.2.0' }, {});
+const app = standaloneCfg ? null : new App({ name: 'Usage Monitor', version: '1.3.0' }, {});
 
 let data: UsagePayload | null = null;
 let settings: UserSettings = structuredClone(DEFAULT_SETTINGS);
@@ -238,13 +244,12 @@ let settingsInitialized = false;
 let hostContextCache: ReturnType<App['getHostContext']> | undefined;
 
 let scope: 'global' | 'conversation' = 'global';
-let activeTab: 'overview' | 'subagents' | 'conversations' | 'timeline' = 'overview';
+let activeTab: 'overview' | 'subagents' | 'conversations' | 'timeline' | 'settings' = 'overview';
 let selectedDays = 7;
 let selectedConvId: string | null = null;
 let searchQuery = '';
 let subagentSearchQuery = '';
 let includeSubagentsInConvTab = false;
-let showSettings = false;
 let autoRefresh = false;
 let autoTimer: number | null = null;
 let inFlight = false;
@@ -395,7 +400,9 @@ async function apiFetchUsage(days: number, convId: string | null): Promise<Usage
   return (res?.structuredContent as UsagePayload) || null;
 }
 
-async function apiSaveSettings(patch: Partial<UserSettings> & { sounds?: Partial<UserSettings['sounds']> }) {
+async function apiSaveSettings(
+  patch: Partial<UserSettings> & { sounds?: Partial<UserSettings['sounds']> },
+) {
   settings = {
     ...settings,
     ...patch,
@@ -461,15 +468,34 @@ async function apiPlaySound(kind: SoundKind, volume = settings.sounds.volume) {
   }
 }
 
-async function apiOpenFloating() {
+async function apiOpenFloating(mode: 'widget' | 'window' = 'widget') {
   if (!app) return;
   try {
     const res = await app.callServerTool({
       name: 'open_floating_monitor',
+      arguments: { mode },
+    });
+    const out = res?.structuredContent as { mode?: string; browser?: string } | undefined;
+    notifyNotice(
+      out?.mode === 'widget'
+        ? 'Floating HUD object launched'
+        : `Floating window opened (${out?.browser || 'browser'})`,
+    );
+  } catch (err) {
+    lastError = err instanceof Error ? err.message : String(err);
+    render();
+  }
+}
+
+async function apiCloseFloating() {
+  if (!app) return;
+  try {
+    const res = await app.callServerTool({
+      name: 'close_floating_monitor',
       arguments: {},
     });
-    const out = res?.structuredContent as { browser?: string } | undefined;
-    notifyNotice(`Floating panel opened (${out?.browser || 'window'})`);
+    const out = res?.structuredContent as { closed?: boolean } | undefined;
+    notifyNotice(out?.closed ? 'Floating HUD closed' : 'Floating HUD was not running');
   } catch (err) {
     lastError = err instanceof Error ? err.message : String(err);
     render();
@@ -706,49 +732,93 @@ function renderSubagentCard(sel: UsagePayload['selectedConversation']): string {
   `;
 }
 
-function renderSettingsPanel(): string {
-  if (!showSettings) return '';
+function renderSettingsPage(): string {
   const snd = settings.sounds;
   const volPct = Math.round(snd.volume * 100);
-  const soundTriggers: Array<[keyof UserSettings['sounds'], SoundKind, string]> = [
-    ['onTurnComplete', 'turn_complete', 'Turn Complete (Hook)'],
-    ['onError', 'error_alert', 'Error / Budget Alert (Hook)'],
-    ['onContextThreshold', 'context_threshold', 'Context Threshold Crossed'],
-    ['onCacheReset', 'cache_reset', 'Cache Reset Detected'],
-    ['onSubagentComplete', 'subagent_complete', 'Subagent Completed'],
+  const opPct = Math.round(settings.floatingOpacity * 100);
+  const soundTriggers: Array<[keyof UserSettings['sounds'], SoundKind, string, string]> = [
+    ['onTurnComplete', 'turn_complete', 'Turn Complete', 'Plays via Stop hook when a turn finishes normally'],
+    ['onError', 'error_alert', 'Error / Budget Alert', 'Plays via Stop hook on error or token budget limit'],
+    ['onContextThreshold', 'context_threshold', 'Context Threshold Crossed', 'Plays when context % crosses Warn or Danger level'],
+    ['onCacheReset', 'cache_reset', 'Cache Reset Detected', 'Plays when prompt cache drops during live polling'],
+    ['onSubagentComplete', 'subagent_complete', 'Subagent Completed', 'Plays when new subagent runs finish in the window'],
   ];
 
   return `
-    <div class="settings-panel" id="settings-panel">
+    <div class="settings-page">
       <div class="panel-title" style="margin-bottom:0">
-        <span>Customization Settings</span>
+        <span>Usage Monitor Settings</span>
         <div class="controls">
           <button type="button" id="btn-reset-settings" class="btn-outline btn-sm">Reset Defaults</button>
-          <button type="button" id="btn-close-settings" class="btn-outline btn-sm">Close</button>
         </div>
       </div>
+
       <div class="settings-grid">
         <div class="setting-group">
-          <div class="setting-group-title">Appearance &amp; Layout</div>
+          <div class="setting-group-title">Appearance &amp; Theme</div>
           <div class="setting-row">
             <span>Theme</span>
             <div class="pill-group">
               ${(['auto', 'light', 'dark'] as const)
                 .map(
                   (t) =>
-                    `<button type="button" data-set-theme="${t}" class="btn-sm ${settings.theme === t ? 'active' : ''}">${t === 'auto' ? 'Auto' : t === 'light' ? 'Light' : 'Dark'}</button>`,
+                    `<button type="button" data-set-theme="${t}" class="btn-sm ${settings.theme === t ? 'active' : ''}">${t === 'auto' ? 'Auto (Host)' : t === 'light' ? 'Light' : 'Dark'}</button>`,
+                )
+                .join('')}
+            </div>
+          </div>
+          <div class="setting-desc">Auto follows Antigravity&rsquo;s theme; Light and Dark override the dashboard and floating HUD palette.</div>
+          <div class="setting-row">
+            <label><input type="checkbox" id="set-compact" ${settings.compactMode ? 'checked' : ''}/> Compact HUD Mode</label>
+          </div>
+          <div class="setting-row">
+            <label><input type="checkbox" id="set-show-subs" ${settings.showSubagentsInConversations ? 'checked' : ''}/> Show subagents in Conversations tab</label>
+          </div>
+        </div>
+
+        <div class="setting-group">
+          <div class="setting-group-title">Floating HUD Object</div>
+          <div class="setting-desc">Borderless, draggable, always-on-top mini overlay floating over your screen (separate from Antigravity&rsquo;s sandboxed sidebar).</div>
+          ${
+            !standaloneCfg
+              ? `<div class="controls">
+                  <button type="button" id="btn-launch-widget" class="btn-outline active">Launch Floating Object</button>
+                  <button type="button" id="btn-close-widget" class="btn-outline">Close Floating Object</button>
+                  <button type="button" id="btn-launch-window" class="btn-outline btn-sm">Full Window</button>
+                </div>`
+              : `<div class="setting-desc">Currently viewing inside the standalone window.</div>`
+          }
+          <div class="setting-row">
+            <span>Widget Style</span>
+            <div class="pill-group">
+              ${(['pill', 'card'] as const)
+                .map(
+                  (m) =>
+                    `<button type="button" data-float-mode="${m}" class="btn-sm ${settings.floatingMode === m ? 'active' : ''}">${m === 'pill' ? 'Pill' : 'Card'}</button>`,
                 )
                 .join('')}
             </div>
           </div>
           <div class="setting-row">
-            <label><input type="checkbox" id="set-compact" ${settings.compactMode ? 'checked' : ''}/> Compact HUD Mode</label>
+            <span>Widget Scope</span>
+            <div class="pill-group">
+              ${(['conversation', 'global'] as const)
+                .map(
+                  (sc) =>
+                    `<button type="button" data-float-scope="${sc}" class="btn-sm ${settings.floatingScope === sc ? 'active' : ''}">${sc === 'conversation' ? 'Active Conv' : 'Global'}</button>`,
+                )
+                .join('')}
+            </div>
           </div>
           <div class="setting-row">
-            <label><input type="checkbox" id="set-show-subs" ${settings.showSubagentsInConversations ? 'checked' : ''}/> Show subagents in Conversations</label>
+            <span>Opacity</span>
+            <span style="display:inline-flex;align-items:center;gap:6px">
+              <input type="range" id="set-float-opacity" min="55" max="100" step="5" value="${opPct}" style="width:92px" />
+              <span class="mono" style="font-size:11px;width:36px;text-align:right">${opPct}%</span>
+            </span>
           </div>
           <div class="setting-row">
-            <label><input type="checkbox" id="set-pin-default" ${settings.floatingAlwaysOnTop ? 'checked' : ''}/> Floating Panel Always on Top</label>
+            <label><input type="checkbox" id="set-pin-default" ${settings.floatingAlwaysOnTop ? 'checked' : ''}/> Always on Top</label>
           </div>
         </div>
 
@@ -802,10 +872,13 @@ function renderSettingsPanel(): string {
           </div>
           ${soundTriggers
             .map(
-              ([key, kind, label]) => `
-            <div class="setting-row">
-              <label><input type="checkbox" data-sound-toggle="${key}" ${snd[key] ? 'checked' : ''}/> ${esc(label)}</label>
-              <button type="button" class="btn-outline btn-sm" data-sound-test="${kind}">Test</button>
+              ([key, kind, label, desc]) => `
+            <div style="display:flex;flex-direction:column;gap:2px">
+              <div class="setting-row">
+                <label><input type="checkbox" data-sound-toggle="${key}" ${snd[key] ? 'checked' : ''}/> ${esc(label)}</label>
+                <button type="button" class="btn-outline btn-sm" data-sound-test="${kind}">Test</button>
+              </div>
+              <div class="setting-desc">${esc(desc)}</div>
             </div>
           `,
             )
@@ -932,14 +1005,13 @@ function render() {
           standaloneCfg
             ? `<button type="button" id="btn-compact-quick" class="btn-outline ${settings.compactMode ? 'active' : ''}">HUD</button>
                <button type="button" id="btn-pin" class="btn-outline ${settings.floatingAlwaysOnTop ? 'active' : ''}">Pin</button>`
-            : `<button type="button" id="btn-float" class="btn-outline" title="Open in a standalone floating panel window">Float</button>`
+            : `<button type="button" id="btn-float" class="btn-outline" title="Launch frameless floating HUD object">Float</button>`
         }
-        <button type="button" id="btn-settings" class="btn-outline ${showSettings ? 'active' : ''}">Settings</button>
+        <button type="button" id="btn-settings" class="btn-outline ${activeTab === 'settings' ? 'active' : ''}">Settings</button>
       </div>
     </div>
 
     ${lastError ? `<div class="badge danger">${esc(lastError)}</div>` : ''}
-    ${renderSettingsPanel()}
 
     <div class="scope-bar">
       <div class="pill-group" role="group" aria-label="Scope">
@@ -999,7 +1071,10 @@ function render() {
       <button type="button" data-tab="subagents" class="${activeTab === 'subagents' ? 'active' : ''}">Subagents (${data.summary.subagentRuns ?? subRuns.length})</button>
       <button type="button" data-tab="conversations" class="${activeTab === 'conversations' ? 'active' : ''}">Conversations (${includeSubagentsInConvTab ? data.conversations.length : mainConvCount})</button>
       <button type="button" data-tab="timeline" class="${activeTab === 'timeline' ? 'active' : ''}">Timeline (${sel ? sel.timelineTotal : 0})</button>
+      <button type="button" data-tab="settings" class="${activeTab === 'settings' ? 'active' : ''}">Settings</button>
     </div>
+
+    ${activeTab === 'settings' ? renderSettingsPage() : ''}
 
     ${
       activeTab === 'overview'
@@ -1346,7 +1421,13 @@ function render() {
   root.querySelectorAll<HTMLButtonElement>('button[data-tab]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const t = btn.dataset.tab;
-      if (t === 'overview' || t === 'subagents' || t === 'conversations' || t === 'timeline') {
+      if (
+        t === 'overview' ||
+        t === 'subagents' ||
+        t === 'conversations' ||
+        t === 'timeline' ||
+        t === 'settings'
+      ) {
         activeTab = t;
         render();
       }
@@ -1372,12 +1453,7 @@ function render() {
   });
 
   document.getElementById('btn-settings')?.addEventListener('click', () => {
-    showSettings = !showSettings;
-    render();
-  });
-
-  document.getElementById('btn-close-settings')?.addEventListener('click', () => {
-    showSettings = false;
+    activeTab = activeTab === 'settings' ? 'overview' : 'settings';
     render();
   });
 
@@ -1386,7 +1462,19 @@ function render() {
   });
 
   document.getElementById('btn-float')?.addEventListener('click', () => {
-    void apiOpenFloating();
+    void apiOpenFloating('widget');
+  });
+
+  document.getElementById('btn-launch-widget')?.addEventListener('click', () => {
+    void apiOpenFloating('widget');
+  });
+
+  document.getElementById('btn-close-widget')?.addEventListener('click', () => {
+    void apiCloseFloating();
+  });
+
+  document.getElementById('btn-launch-window')?.addEventListener('click', () => {
+    void apiOpenFloating('window');
   });
 
   document.getElementById('btn-compact-quick')?.addEventListener('click', () => {
@@ -1397,7 +1485,7 @@ function render() {
     void apiTogglePin();
   });
 
-  // Settings Panel bindings
+  // Settings Page bindings
   root.querySelectorAll<HTMLButtonElement>('button[data-set-theme]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const t = btn.dataset.setTheme as UserSettings['theme'];
@@ -1405,6 +1493,29 @@ function render() {
         void apiSaveSettings({ theme: t });
       }
     });
+  });
+
+  root.querySelectorAll<HTMLButtonElement>('button[data-float-mode]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const m = btn.dataset.floatMode as UserSettings['floatingMode'];
+      if (m === 'pill' || m === 'card') {
+        void apiSaveSettings({ floatingMode: m });
+      }
+    });
+  });
+
+  root.querySelectorAll<HTMLButtonElement>('button[data-float-scope]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const sc = btn.dataset.floatScope as UserSettings['floatingScope'];
+      if (sc === 'conversation' || sc === 'global') {
+        void apiSaveSettings({ floatingScope: sc });
+      }
+    });
+  });
+
+  document.getElementById('set-float-opacity')?.addEventListener('change', (ev) => {
+    const val = Number((ev.target as HTMLInputElement).value) / 100;
+    void apiSaveSettings({ floatingOpacity: val });
   });
 
   document.getElementById('set-compact')?.addEventListener('change', (ev) => {

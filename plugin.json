@@ -1,12 +1,12 @@
 {
   "name": "usage-monitor",
   "displayName": "Usage Monitor",
-  "version": "1.1.0",
-  "description": "Monitor Antigravity token speed (tok/s), context window usage, prompt cache hit rate, and request counts with an interactive dashboard, skill, and live timing hooks.",
+  "version": "1.2.0",
+  "description": "Monitor Antigravity token speed (tok/s), context window usage, prompt cache hit rate, request counts, and subagents with Light/Dark themes, task sound alerts, and a floating panel.",
   "logo": "assets/logo.svg",
   "suggestedPrompts": [
-    "Open the live Usage Monitor dashboard",
+    "Open the floating Usage Monitor panel",
     "Show token speed, context window usage, cache hit rate, and request count for this conversation",
-    "Summarize my Antigravity usage across all conversations over the last 7 days by model"
+    "Summarize my Antigravity and subagent usage over the last 7 days by model"
   ]
 }

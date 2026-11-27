@@ -3257,8 +3257,8 @@ var require_utils = __commonJS({
       }
       return ind;
     }
-    function removeDotSegments(path3) {
-      let input = path3;
+    function removeDotSegments(path6) {
+      let input = path6;
       const output = [];
       let nextSlash = -1;
       let len = 0;
@@ -3332,11 +3332,11 @@ var require_utils = __commonJS({
       }
       return output.join("");
     }
-    function removeDotSegmentsRelative(path3) {
-      if (path3 === "" || path3[0] === "/") {
-        return removeDotSegments(path3);
+    function removeDotSegmentsRelative(path6) {
+      if (path6 === "" || path6[0] === "/") {
+        return removeDotSegments(path6);
       }
-      const segments = path3.split("/");
+      const segments = path6.split("/");
       const last = segments.length - 1;
       const output = [];
       let trailingDirectory = false;
@@ -3699,8 +3699,8 @@ var require_schemes = __commonJS({
       }
       if (wsComponent.resourceName) {
         const queryIndex = wsComponent.resourceName.indexOf("?");
-        const path3 = queryIndex === -1 ? wsComponent.resourceName : wsComponent.resourceName.slice(0, queryIndex);
-        wsComponent.path = path3 && path3 !== "/" ? path3 : void 0;
+        const path6 = queryIndex === -1 ? wsComponent.resourceName : wsComponent.resourceName.slice(0, queryIndex);
+        wsComponent.path = path6 && path6 !== "/" ? path6 : void 0;
         wsComponent.query = queryIndex === -1 ? void 0 : wsComponent.resourceName.slice(queryIndex + 1);
         wsComponent.resourceName = void 0;
       }
@@ -3759,7 +3759,7 @@ var require_schemes = __commonJS({
       urnComponent.nss = (uuidComponent.uuid || "").toLowerCase();
       return urnComponent;
     }
-    var http = (
+    var http2 = (
       /** @type {SchemeHandler} */
       {
         scheme: "http",
@@ -3772,7 +3772,7 @@ var require_schemes = __commonJS({
       /** @type {SchemeHandler} */
       {
         scheme: "https",
-        domainHost: http.domainHost,
+        domainHost: http2.domainHost,
         parse: httpParse,
         serialize: httpSerialize
       }
@@ -3816,7 +3816,7 @@ var require_schemes = __commonJS({
     var SCHEMES = (
       /** @type {Record<SchemeName, SchemeHandler>} */
       {
-        http,
+        http: http2,
         https,
         ws,
         wss,
@@ -7237,12 +7237,12 @@ var require_dist = __commonJS({
         throw new Error(`Unknown format "${name}"`);
       return f;
     };
-    function addFormats(ajv, list, fs3, exportName) {
+    function addFormats(ajv, list, fs6, exportName) {
       var _a3;
       var _b;
       (_a3 = (_b = ajv.opts.code).formats) !== null && _a3 !== void 0 ? _a3 : _b.formats = (0, codegen_1._)`require("ajv-formats/dist/formats").${exportName}`;
       for (const f of list)
-        ajv.addFormat(f, fs3[f]);
+        ajv.addFormat(f, fs6[f]);
     }
     module2.exports = exports2 = formatsPlugin;
     Object.defineProperty(exports2, "__esModule", { value: true });
@@ -7251,8 +7251,8 @@ var require_dist = __commonJS({
 });
 
 // src/server.mjs
-var import_node_fs2 = __toESM(require("node:fs"), 1);
-var import_node_path2 = __toESM(require("node:path"), 1);
+var import_node_fs5 = __toESM(require("node:fs"), 1);
+var import_node_path5 = __toESM(require("node:path"), 1);
 
 // node_modules/zod/v4/core/util.js
 var util_exports = {};
@@ -7491,10 +7491,10 @@ function mergeDefs(...defs) {
 function cloneDef(schema) {
   return mergeDefs(schema._zod.def);
 }
-function getElementAtPath(obj, path3) {
-  if (!path3)
+function getElementAtPath(obj, path6) {
+  if (!path6)
     return obj;
-  return path3.reduce((acc, key) => acc?.[key], obj);
+  return path6.reduce((acc, key) => acc?.[key], obj);
 }
 function promiseAllObject(promisesObj) {
   const keys = Object.keys(promisesObj);
@@ -7834,11 +7834,11 @@ function explicitlyAborted(x, startIndex = 0) {
   }
   return false;
 }
-function prefixIssues(path3, issues) {
+function prefixIssues(path6, issues) {
   return issues.map((iss) => {
     var _a3;
     (_a3 = iss).path ?? (_a3.path = []);
-    iss.path.unshift(path3);
+    iss.path.unshift(path6);
     return iss;
   });
 }
@@ -8296,16 +8296,16 @@ function flattenError(error2, mapper = (issue2) => issue2.message) {
 }
 function formatError(error2, mapper = (issue2) => issue2.message) {
   const fieldErrors = { _errors: [] };
-  const processError = (error3, path3 = []) => {
+  const processError = (error3, path6 = []) => {
     for (const issue2 of error3.issues) {
       if (issue2.code === "invalid_union" && issue2.errors.length) {
-        issue2.errors.map((issues) => processError({ issues }, [...path3, ...issue2.path]));
+        issue2.errors.map((issues) => processError({ issues }, [...path6, ...issue2.path]));
       } else if (issue2.code === "invalid_key") {
-        processError({ issues: issue2.issues }, [...path3, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path6, ...issue2.path]);
       } else if (issue2.code === "invalid_element") {
-        processError({ issues: issue2.issues }, [...path3, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path6, ...issue2.path]);
       } else {
-        const fullpath = [...path3, ...issue2.path];
+        const fullpath = [...path6, ...issue2.path];
         if (fullpath.length === 0) {
           fieldErrors._errors.push(mapper(issue2));
         } else {
@@ -17041,6 +17041,13 @@ var StdioServerTransport = class {
   }
 };
 
+// src/floating.mjs
+var import_node_child_process2 = require("node:child_process");
+var import_node_crypto = __toESM(require("node:crypto"), 1);
+var import_node_fs4 = __toESM(require("node:fs"), 1);
+var import_node_http = __toESM(require("node:http"), 1);
+var import_node_path4 = __toESM(require("node:path"), 1);
+
 // src/metrics.mjs
 var import_node_fs = __toESM(require("node:fs"), 1);
 var import_node_os = __toESM(require("node:os"), 1);
@@ -17990,6 +17997,469 @@ function formatMarkdownReport(data) {
   return lines.join("\n");
 }
 
+// src/settings.mjs
+var import_node_fs2 = __toESM(require("node:fs"), 1);
+var import_node_os2 = __toESM(require("node:os"), 1);
+var import_node_path2 = __toESM(require("node:path"), 1);
+var DEFAULT_SETTINGS = {
+  theme: "auto",
+  autoRefreshEnabled: false,
+  autoRefreshSeconds: 5,
+  defaultTimeframeDays: 7,
+  compactMode: false,
+  showSubagentsInConversations: false,
+  contextWarningPct: 70,
+  contextDangerPct: 85,
+  floatingAlwaysOnTop: true,
+  sounds: {
+    enabled: true,
+    volume: 0.6,
+    onTurnComplete: true,
+    onError: true,
+    onContextThreshold: true,
+    onCacheReset: true,
+    onSubagentComplete: true
+  }
+};
+var VALID_THEMES = /* @__PURE__ */ new Set(["auto", "light", "dark"]);
+var VALID_REFRESH_SECS = /* @__PURE__ */ new Set([3, 5, 10, 30]);
+var VALID_TIMEFRAMES = /* @__PURE__ */ new Set([1, 7, 30, 0]);
+function resolveDataDir(dataDir = null) {
+  return dataDir || process.env.PLUGIN_DATA || import_node_path2.default.join(import_node_os2.default.homedir(), ".gemini", "antigravity", "plugin_data", "usage-monitor");
+}
+function clamp(n, min, max, fallback) {
+  const num = Number(n);
+  if (!Number.isFinite(num)) return fallback;
+  return Math.min(max, Math.max(min, num));
+}
+function normalizeSettings(raw = {}) {
+  const src = raw && typeof raw === "object" ? raw : {};
+  const rawSounds = src.sounds && typeof src.sounds === "object" ? src.sounds : {};
+  const theme = VALID_THEMES.has(src.theme) ? src.theme : DEFAULT_SETTINGS.theme;
+  const autoRefreshSeconds = VALID_REFRESH_SECS.has(Number(src.autoRefreshSeconds)) ? Number(src.autoRefreshSeconds) : DEFAULT_SETTINGS.autoRefreshSeconds;
+  const defaultTimeframeDays = VALID_TIMEFRAMES.has(Number(src.defaultTimeframeDays)) ? Number(src.defaultTimeframeDays) : DEFAULT_SETTINGS.defaultTimeframeDays;
+  const contextWarningPct = Math.round(
+    clamp(src.contextWarningPct, 10, 95, DEFAULT_SETTINGS.contextWarningPct)
+  );
+  const minDanger = Math.min(100, contextWarningPct + 5);
+  const contextDangerPct = Math.round(
+    clamp(src.contextDangerPct, minDanger, 100, Math.max(minDanger, DEFAULT_SETTINGS.contextDangerPct))
+  );
+  const vol = clamp(rawSounds.volume, 0, 1, DEFAULT_SETTINGS.sounds.volume);
+  return {
+    theme,
+    autoRefreshEnabled: typeof src.autoRefreshEnabled === "boolean" ? src.autoRefreshEnabled : DEFAULT_SETTINGS.autoRefreshEnabled,
+    autoRefreshSeconds,
+    defaultTimeframeDays,
+    compactMode: typeof src.compactMode === "boolean" ? src.compactMode : DEFAULT_SETTINGS.compactMode,
+    showSubagentsInConversations: typeof src.showSubagentsInConversations === "boolean" ? src.showSubagentsInConversations : DEFAULT_SETTINGS.showSubagentsInConversations,
+    contextWarningPct,
+    contextDangerPct,
+    floatingAlwaysOnTop: typeof src.floatingAlwaysOnTop === "boolean" ? src.floatingAlwaysOnTop : DEFAULT_SETTINGS.floatingAlwaysOnTop,
+    sounds: {
+      enabled: typeof rawSounds.enabled === "boolean" ? rawSounds.enabled : DEFAULT_SETTINGS.sounds.enabled,
+      volume: Math.round(vol * 100) / 100,
+      onTurnComplete: typeof rawSounds.onTurnComplete === "boolean" ? rawSounds.onTurnComplete : DEFAULT_SETTINGS.sounds.onTurnComplete,
+      onError: typeof rawSounds.onError === "boolean" ? rawSounds.onError : DEFAULT_SETTINGS.sounds.onError,
+      onContextThreshold: typeof rawSounds.onContextThreshold === "boolean" ? rawSounds.onContextThreshold : DEFAULT_SETTINGS.sounds.onContextThreshold,
+      onCacheReset: typeof rawSounds.onCacheReset === "boolean" ? rawSounds.onCacheReset : DEFAULT_SETTINGS.sounds.onCacheReset,
+      onSubagentComplete: typeof rawSounds.onSubagentComplete === "boolean" ? rawSounds.onSubagentComplete : DEFAULT_SETTINGS.sounds.onSubagentComplete
+    }
+  };
+}
+function loadSettings(dataDir = null) {
+  const dir = resolveDataDir(dataDir);
+  const file = import_node_path2.default.join(dir, "settings.json");
+  if (!import_node_fs2.default.existsSync(file)) {
+    return normalizeSettings(DEFAULT_SETTINGS);
+  }
+  try {
+    const raw = JSON.parse(import_node_fs2.default.readFileSync(file, "utf8"));
+    return normalizeSettings(raw);
+  } catch {
+    return normalizeSettings(DEFAULT_SETTINGS);
+  }
+}
+function saveSettings(dataDir = null, patch = {}) {
+  const dir = resolveDataDir(dataDir);
+  import_node_fs2.default.mkdirSync(dir, { recursive: true });
+  const current = loadSettings(dir);
+  const p = patch && typeof patch === "object" ? patch : {};
+  const merged = normalizeSettings({
+    ...current,
+    ...p,
+    sounds: {
+      ...current.sounds,
+      ...p.sounds && typeof p.sounds === "object" ? p.sounds : {}
+    }
+  });
+  import_node_fs2.default.writeFileSync(import_node_path2.default.join(dir, "settings.json"), JSON.stringify(merged, null, 2) + "\n", "utf8");
+  return merged;
+}
+
+// src/sound_wav.mjs
+var import_node_child_process = require("node:child_process");
+var import_node_fs3 = __toESM(require("node:fs"), 1);
+var import_node_path3 = __toESM(require("node:path"), 1);
+var SOUND_KINDS = [
+  "turn_complete",
+  "error_alert",
+  "context_threshold",
+  "cache_reset",
+  "subagent_complete"
+];
+var CUE_RECIPES = {
+  turn_complete: [
+    { freq: 523.25, durMs: 85, gapMs: 18 },
+    { freq: 659.25, durMs: 85, gapMs: 18 },
+    { freq: 783.99, durMs: 150, gapMs: 0 }
+  ],
+  error_alert: [
+    { freq: 329.63, durMs: 120, gapMs: 30 },
+    { freq: 261.63, durMs: 210, gapMs: 0 }
+  ],
+  context_threshold: [
+    { freq: 880, durMs: 75, gapMs: 65 },
+    { freq: 880, durMs: 95, gapMs: 0 }
+  ],
+  cache_reset: [
+    { freq: 587.33, durMs: 65, gapMs: 25 },
+    { freq: 493.88, durMs: 95, gapMs: 0 }
+  ],
+  subagent_complete: [
+    { freq: 783.99, durMs: 75, gapMs: 22 },
+    { freq: 987.77, durMs: 135, gapMs: 0 }
+  ]
+};
+function synthesizeWavBuffer(kind, volume = 0.6) {
+  const sampleRate = 22050;
+  const notes = CUE_RECIPES[kind] || CUE_RECIPES.turn_complete;
+  const vol = Math.min(1, Math.max(0, Number(volume) || 0));
+  const totalSamples = notes.reduce(
+    (sum, n) => sum + Math.round((n.durMs + n.gapMs) / 1e3 * sampleRate),
+    0
+  );
+  const dataByteLen = totalSamples * 2;
+  const buf = Buffer.alloc(44 + dataByteLen);
+  buf.write("RIFF", 0);
+  buf.writeUInt32LE(36 + dataByteLen, 4);
+  buf.write("WAVE", 8);
+  buf.write("fmt ", 12);
+  buf.writeUInt32LE(16, 16);
+  buf.writeUInt16LE(1, 20);
+  buf.writeUInt16LE(1, 22);
+  buf.writeUInt32LE(sampleRate, 24);
+  buf.writeUInt32LE(sampleRate * 2, 28);
+  buf.writeUInt16LE(2, 32);
+  buf.writeUInt16LE(16, 34);
+  buf.write("data", 36);
+  buf.writeUInt32LE(dataByteLen, 40);
+  let offset = 44;
+  for (const note of notes) {
+    const noteSamples = Math.round(note.durMs / 1e3 * sampleRate);
+    const gapSamples = Math.round(note.gapMs / 1e3 * sampleRate);
+    const fadeSamples = Math.max(1, Math.min(Math.round(0.012 * sampleRate), Math.floor(noteSamples / 3)));
+    for (let i = 0; i < noteSamples; i++) {
+      const t = i / sampleRate;
+      let env = 1;
+      if (i < fadeSamples) env = i / fadeSamples;
+      else if (i > noteSamples - fadeSamples) env = (noteSamples - i) / fadeSamples;
+      const wave = 0.82 * Math.sin(2 * Math.PI * note.freq * t) + 0.18 * Math.sin(2 * Math.PI * note.freq * 2 * t);
+      const sample = Math.max(-1, Math.min(1, wave * env * vol * 0.48));
+      buf.writeInt16LE(Math.round(sample * 32767), offset);
+      offset += 2;
+    }
+    for (let g = 0; g < gapSamples; g++) {
+      buf.writeInt16LE(0, offset);
+      offset += 2;
+    }
+  }
+  return buf;
+}
+function ensureSoundWav(kind, { dataDir = null, volume = 0.6 } = {}) {
+  const safeKind = SOUND_KINDS.includes(kind) ? kind : "turn_complete";
+  const dir = resolveDataDir(dataDir);
+  const soundsDir = import_node_path3.default.join(dir, "sounds");
+  import_node_fs3.default.mkdirSync(soundsDir, { recursive: true });
+  const volPct = Math.round(Math.min(1, Math.max(0, Number(volume) || 0)) * 100);
+  const filePath = import_node_path3.default.join(soundsDir, `${safeKind}_v${volPct}.wav`);
+  if (!import_node_fs3.default.existsSync(filePath)) {
+    const wav = synthesizeWavBuffer(safeKind, volPct / 100);
+    import_node_fs3.default.writeFileSync(filePath, wav);
+  }
+  return filePath;
+}
+function playSystemSound(kind, { dataDir = null, volume = 0.6 } = {}) {
+  const vol = Math.min(1, Math.max(0, Number(volume) || 0));
+  if (vol <= 0) return { ok: true, skipped: true, reason: "volume_zero" };
+  const wavPath = ensureSoundWav(kind, { dataDir, volume: vol });
+  const platform = process.platform;
+  try {
+    if (platform === "win32") {
+      const escaped = wavPath.replace(/'/g, "''");
+      const psCmd = `(New-Object System.Media.SoundPlayer '${escaped}').PlaySync()`;
+      const child = (0, import_node_child_process.spawn)(
+        "powershell.exe",
+        ["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", psCmd],
+        { detached: true, stdio: "ignore", windowsHide: true }
+      );
+      child.unref();
+    } else if (platform === "darwin") {
+      const child = (0, import_node_child_process.spawn)("afplay", [wavPath], { detached: true, stdio: "ignore" });
+      child.unref();
+    } else {
+      const child = (0, import_node_child_process.spawn)("sh", ["-c", `paplay "$1" || aplay "$1"`, "_", wavPath], {
+        detached: true,
+        stdio: "ignore"
+      });
+      child.unref();
+    }
+    return { ok: true, kind, path: wavPath };
+  } catch (err) {
+    return { ok: false, kind, error: err instanceof Error ? err.message : String(err) };
+  }
+}
+
+// src/floating.mjs
+var activeFloatingServer = null;
+function findBrowserExecutable() {
+  if (process.platform === "win32") {
+    const candidates = [
+      import_node_path4.default.join(process.env["ProgramFiles(x86)"] || "C:\\Program Files (x86)", "Microsoft", "Edge", "Application", "msedge.exe"),
+      import_node_path4.default.join(process.env.ProgramFiles || "C:\\Program Files", "Microsoft", "Edge", "Application", "msedge.exe"),
+      import_node_path4.default.join(process.env.ProgramFiles || "C:\\Program Files", "Google", "Chrome", "Application", "chrome.exe"),
+      import_node_path4.default.join(process.env["ProgramFiles(x86)"] || "C:\\Program Files (x86)", "Google", "Chrome", "Application", "chrome.exe")
+    ];
+    for (const p of candidates) {
+      if (import_node_fs4.default.existsSync(p)) return p;
+    }
+    return null;
+  }
+  if (process.platform === "darwin") {
+    const candidates = [
+      "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+      "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge"
+    ];
+    for (const p of candidates) {
+      if (import_node_fs4.default.existsSync(p)) return p;
+    }
+    return null;
+  }
+  for (const bin of ["microsoft-edge", "google-chrome", "chromium", "chromium-browser"]) {
+    for (const dir of (process.env.PATH || "").split(":")) {
+      const full = import_node_path4.default.join(dir, bin);
+      if (import_node_fs4.default.existsSync(full)) return full;
+    }
+  }
+  return null;
+}
+function setWindowAlwaysOnTop(pinned, { retry = false } = {}) {
+  if (process.platform !== "win32") return false;
+  const flag = pinned ? "-1" : "-2";
+  const attempts = retry ? 12 : 1;
+  const psScript = `
+Add-Type -TypeDefinition @"
+using System;
+using System.Runtime.InteropServices;
+public class UmWin32 {
+  [DllImport("user32.dll")]
+  public static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
+}
+"@
+for ($i = 0; $i -lt ${attempts}; $i++) {
+  $procs = Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 -and $_.MainWindowTitle -like "*Usage Monitor*" }
+  if ($procs) {
+    foreach ($p in $procs) {
+      [UmWin32]::SetWindowPos($p.MainWindowHandle, [IntPtr](${flag}), 0, 0, 0, 0, 0x0003) | Out-Null
+    }
+    break
+  }
+  if (${attempts} -gt 1) { Start-Sleep -Milliseconds 350 }
+}
+`.trim();
+  try {
+    const child = (0, import_node_child_process2.spawn)(
+      "powershell.exe",
+      ["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", psScript],
+      { detached: true, stdio: "ignore", windowsHide: true }
+    );
+    child.unref();
+    return true;
+  } catch {
+    return false;
+  }
+}
+function readJsonBody(req, limitBytes = 64 * 1024) {
+  return new Promise((resolve, reject) => {
+    let total = 0;
+    const chunks = [];
+    req.on("data", (c) => {
+      total += c.length;
+      if (total > limitBytes) {
+        reject(new Error("Request body too large"));
+        req.destroy();
+        return;
+      }
+      chunks.push(c);
+    });
+    req.on("end", () => {
+      try {
+        const text = Buffer.concat(chunks).toString("utf8").trim();
+        resolve(text ? JSON.parse(text) : {});
+      } catch (err) {
+        reject(err);
+      }
+    });
+    req.on("error", reject);
+  });
+}
+function sendJson(res, status, obj) {
+  const body = JSON.stringify(obj);
+  res.writeHead(status, {
+    "Content-Type": "application/json; charset=utf-8",
+    "Cache-Control": "no-store"
+  });
+  res.end(body);
+}
+async function ensureFloatingServer({ dataDir = null, readAppHtml: readAppHtml2 }) {
+  if (activeFloatingServer) return activeFloatingServer;
+  const dir = resolveDataDir(dataDir);
+  const token = import_node_crypto.default.randomBytes(24).toString("hex");
+  const srv = import_node_http.default.createServer(async (req, res) => {
+    try {
+      const reqUrl = new URL(req.url || "/", "http://127.0.0.1");
+      const pathname = reqUrl.pathname;
+      if (req.method === "GET" && pathname === "/") {
+        if (reqUrl.searchParams.get("token") !== token) {
+          res.writeHead(403, { "Content-Type": "text/plain; charset=utf-8" });
+          res.end("Forbidden: invalid token");
+          return;
+        }
+        const settings = loadSettings(dir);
+        const bootstrap = `<script>window.__UM_STANDALONE__ = ${JSON.stringify({
+          token,
+          alwaysOnTop: settings.floatingAlwaysOnTop
+        })};</script>`;
+        const html = readAppHtml2().replace("<!-- __STANDALONE_BOOTSTRAP__ -->", () => bootstrap);
+        res.writeHead(200, {
+          "Content-Type": "text/html; charset=utf-8",
+          "Cache-Control": "no-store"
+        });
+        res.end(html);
+        return;
+      }
+      if (req.headers["x-um-token"] !== token) {
+        sendJson(res, 403, { error: "Forbidden: missing or invalid x-um-token" });
+        return;
+      }
+      if (req.method === "GET" && pathname === "/api/usage") {
+        const settings = loadSettings(dir);
+        const daysParam = reqUrl.searchParams.get("days");
+        const days = daysParam !== null && daysParam !== "" ? Number(daysParam) : settings.defaultTimeframeDays;
+        const convId = reqUrl.searchParams.get("conversationId") || null;
+        const data = collectUsageData({
+          days: Number.isFinite(days) ? days : settings.defaultTimeframeDays,
+          conversationId: convId,
+          dataDir: dir
+        });
+        sendJson(res, 200, { ...data, settings });
+        return;
+      }
+      if (req.method === "POST" && pathname === "/api/settings") {
+        const body = await readJsonBody(req);
+        const patch = body && typeof body.settings === "object" ? body.settings : body;
+        const settings = saveSettings(dir, patch);
+        sendJson(res, 200, { settings });
+        return;
+      }
+      if (req.method === "POST" && pathname === "/api/sound") {
+        const body = await readJsonBody(req);
+        const settings = loadSettings(dir);
+        const vol = body.volume !== void 0 ? Number(body.volume) : settings.sounds.volume;
+        const result = playSystemSound(body.kind || "turn_complete", { dataDir: dir, volume: vol });
+        sendJson(res, 200, result);
+        return;
+      }
+      if (req.method === "POST" && pathname === "/api/pin") {
+        const body = await readJsonBody(req);
+        const pinned = Boolean(body.alwaysOnTop);
+        const settings = saveSettings(dir, { floatingAlwaysOnTop: pinned });
+        const applied = setWindowAlwaysOnTop(pinned, { retry: false });
+        sendJson(res, 200, { ok: true, alwaysOnTop: settings.floatingAlwaysOnTop, applied });
+        return;
+      }
+      sendJson(res, 404, { error: "Not found" });
+    } catch (err) {
+      sendJson(res, 500, { error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+  await new Promise((resolve, reject) => {
+    srv.once("error", reject);
+    srv.listen(0, "127.0.0.1", () => {
+      srv.removeListener("error", reject);
+      resolve();
+    });
+  });
+  const addr = srv.address();
+  const port = typeof addr === "object" && addr ? addr.port : 0;
+  const url = `http://127.0.0.1:${port}/?token=${token}`;
+  activeFloatingServer = {
+    port,
+    token,
+    url,
+    close: () => new Promise((resolve) => {
+      srv.close(() => {
+        if (activeFloatingServer?.port === port) activeFloatingServer = null;
+        resolve();
+      });
+    })
+  };
+  return activeFloatingServer;
+}
+async function launchFloatingWindow({ dataDir = null, readAppHtml: readAppHtml2 }) {
+  const dir = resolveDataDir(dataDir);
+  const settings = loadSettings(dir);
+  const srv = await ensureFloatingServer({ dataDir: dir, readAppHtml: readAppHtml2 });
+  const browser = findBrowserExecutable();
+  if (browser) {
+    const profileDir = import_node_path4.default.join(dir, "float-profile");
+    import_node_fs4.default.mkdirSync(profileDir, { recursive: true });
+    const child = (0, import_node_child_process2.spawn)(
+      browser,
+      [
+        `--app=${srv.url}`,
+        `--user-data-dir=${profileDir}`,
+        "--window-size=470,740",
+        "--new-window"
+      ],
+      { detached: true, stdio: "ignore", windowsHide: false }
+    );
+    child.unref();
+  } else if (process.platform === "win32") {
+    const child = (0, import_node_child_process2.spawn)("cmd", ["/c", "start", "", srv.url], {
+      detached: true,
+      stdio: "ignore",
+      windowsHide: true
+    });
+    child.unref();
+  } else if (process.platform === "darwin") {
+    const child = (0, import_node_child_process2.spawn)("open", [srv.url], { detached: true, stdio: "ignore" });
+    child.unref();
+  } else {
+    const child = (0, import_node_child_process2.spawn)("xdg-open", [srv.url], { detached: true, stdio: "ignore" });
+    child.unref();
+  }
+  if (settings.floatingAlwaysOnTop && process.platform === "win32") {
+    setWindowAlwaysOnTop(true, { retry: true });
+  }
+  return {
+    launched: true,
+    url: srv.url,
+    browser: browser ? import_node_path4.default.basename(browser) : "default-browser",
+    alwaysOnTop: settings.floatingAlwaysOnTop
+  };
+}
+
 // src/server.mjs
 var APP_URI = "ui://usage-monitor/app.html";
 var APP_MIME = "text/html;profile=mcp-app";
@@ -18000,14 +18470,14 @@ function getDataDirArg(argv) {
   }
   return process.env.PLUGIN_DATA || null;
 }
-var DATA_DIR = getDataDirArg(process.argv.slice(2));
+var DATA_DIR = resolveDataDir(getDataDirArg(process.argv.slice(2)));
 function readAppHtml() {
   const overridePath = process.env.USAGE_MONITOR_APP_HTML;
-  const htmlPath = overridePath || import_node_path2.default.join(__dirname, "app.html");
-  return import_node_fs2.default.readFileSync(htmlPath, "utf8");
+  const htmlPath = overridePath || import_node_path5.default.join(__dirname, "app.html");
+  return import_node_fs5.default.readFileSync(htmlPath, "utf8");
 }
 var server = new Server(
-  { name: "usage-monitor", version: "1.1.0" },
+  { name: "usage-monitor", version: "1.2.0" },
   { capabilities: { tools: {}, resources: {} } }
 );
 var INPUT_SCHEMA = {
@@ -18015,7 +18485,7 @@ var INPUT_SCHEMA = {
   properties: {
     days: {
       type: "number",
-      description: "Lookback window in days (0 for all time, default 7)."
+      description: "Lookback window in days (0 for all time, default from saved settings)."
     },
     conversationId: {
       type: "string",
@@ -18055,22 +18525,29 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
     {
       name: "open_usage_monitor",
       title: "Usage Monitor",
-      description: "Open the interactive Usage Monitor dashboard showing token speed (tok/s), context window usage, prompt cache hit rate, and request counts.",
+      description: "Open the interactive Usage Monitor dashboard showing token speed (tok/s), context window usage, prompt cache hit rate, request counts, subagents, themes, and sound settings.",
       inputSchema: INPUT_SCHEMA,
       _meta: {
         ui: { resourceUri: APP_URI },
         "com.google.antigravity/ui": {
-          entrypoints: [
-            { type: "aux_pane", title: "Usage Monitor" },
-            { type: "global", title: "Usage Monitor" }
-          ]
+          entrypoints: [{ type: "aux_pane", title: "Usage Monitor" }]
         }
+      }
+    },
+    {
+      name: "open_floating_monitor",
+      title: "Open Floating Usage Monitor",
+      description: "Launch the Usage Monitor in a standalone floating desktop panel window (chromeless Edge/Chrome app window with live auto-refresh, themes, sound alerts, and optional always-on-top pin).",
+      inputSchema: {
+        type: "object",
+        properties: {},
+        additionalProperties: false
       }
     },
     {
       name: "get_usage_report",
       title: "Get Usage Report",
-      description: "Return a concise markdown and structured usage telemetry summary (token speed, context usage, cache hit rate, request counts) without opening the UI pane.",
+      description: "Return a concise markdown and structured usage telemetry summary (token speed, context usage, cache hit rate, request counts, subagents) without opening the UI pane.",
       inputSchema: INPUT_SCHEMA
     },
     {
@@ -18081,22 +18558,83 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
       _meta: {
         ui: { visibility: ["app"] }
       }
+    },
+    {
+      name: "save_usage_settings",
+      title: "Save Usage Settings",
+      description: "App-only tool to persist theme, sound, threshold, and panel preferences.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          settings: { type: "object" }
+        }
+      },
+      _meta: {
+        ui: { visibility: ["app"] }
+      }
+    },
+    {
+      name: "play_usage_sound",
+      title: "Play Usage Sound",
+      description: "App-only tool to play an OS audio cue via PowerShell/afplay/aplay.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          kind: { type: "string", enum: SOUND_KINDS },
+          volume: { type: "number" }
+        },
+        required: ["kind"]
+      },
+      _meta: {
+        ui: { visibility: ["app"] }
+      }
     }
   ]
 }));
 server.setRequestHandler(CallToolRequestSchema, async (request) => {
   const name = request.params.name;
   const args = request.params.arguments || {};
+  if (name === "open_floating_monitor") {
+    const res = await launchFloatingWindow({ dataDir: DATA_DIR, readAppHtml });
+    return {
+      content: [
+        {
+          type: "text",
+          text: `Launched floating Usage Monitor panel in ${res.browser} (${res.url})${res.alwaysOnTop ? " [Always on Top]" : ""}.`
+        }
+      ],
+      structuredContent: res
+    };
+  }
+  if (name === "save_usage_settings") {
+    const patch = args.settings && typeof args.settings === "object" ? args.settings : args;
+    const settings2 = saveSettings(DATA_DIR, patch);
+    return {
+      content: [{ type: "text", text: "Saved Usage Monitor settings." }],
+      structuredContent: { settings: settings2 }
+    };
+  }
+  if (name === "play_usage_sound") {
+    const settings2 = loadSettings(DATA_DIR);
+    const vol = args.volume !== void 0 ? Number(args.volume) : settings2.sounds.volume;
+    const result = playSystemSound(args.kind || "turn_complete", { dataDir: DATA_DIR, volume: vol });
+    return {
+      content: [{ type: "text", text: result.ok ? `Played ${args.kind}` : `Sound error: ${result.error}` }],
+      structuredContent: result
+    };
+  }
   if (name !== "open_usage_monitor" && name !== "get_usage_report" && name !== "refresh_usage_data") {
     throw new Error(`Unknown tool: ${name}`);
   }
-  const days = args.days !== void 0 ? Number(args.days) : 7;
+  const settings = loadSettings(DATA_DIR);
+  const days = args.days !== void 0 ? Number(args.days) : settings.defaultTimeframeDays;
   const conversationId = typeof args.conversationId === "string" && args.conversationId.trim() ? args.conversationId.trim() : null;
   const data = collectUsageData({
-    days: Number.isFinite(days) ? days : 7,
+    days: Number.isFinite(days) ? days : settings.defaultTimeframeDays,
     conversationId,
     dataDir: DATA_DIR
   });
+  const payload = { ...data, settings };
   if (name === "refresh_usage_data") {
     return {
       content: [
@@ -18105,12 +18643,12 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
           text: `Refreshed ${data.summary.requests} requests across ${data.totalConversationsScanned} conversations.`
         }
       ],
-      structuredContent: data
+      structuredContent: payload
     };
   }
   return {
     content: [{ type: "text", text: formatMarkdownReport(data) }],
-    structuredContent: data
+    structuredContent: payload
   };
 });
 async function main() {

@@ -1,17 +1,20 @@
 # Antigravity Usage Monitor
 
-An Antigravity **skill + plugin** that monitors **token speed (`tok/s`)**, **context window usage**, **prompt cache hit rate**, and **request counts** across live and historical Antigravity conversations.
+An Antigravity **skill + plugin** that monitors **token speed (`tok/s`)**, **context window usage**, **prompt cache hit rate**, **request counts**, and **subagent runs** across live and historical Antigravity conversations.
 
 ## Features
 
-- **Interactive MCP App Dashboard** (`open_usage_monitor`):
-  - Open from the side pane `+` menu, the left sidebar, or by asking Antigravity in chat.
+- **Side-Pane Dashboard (`open_usage_monitor`) & Floating Desktop Panel (`open_floating_monitor`)**:
+  - Open in Antigravity's top-right side pane (`+` menu → **Usage Monitor**) or click **Float** (or ask *"Open the floating Usage Monitor panel"*) to launch a standalone chromeless Edge/Chrome window with Compact HUD mode and Windows Always-on-Top pinning.
   - KPI cards for **Token Speed (`avg` / `median` / `peak tok/s`)**, **Context Window (`tokens` + `%` fill)**, **Cache Efficiency (`warm` vs `overall` hit rate + reset count)**, **Request Counts (`requests`, `turns`, `tool calls`, `compactions`)**, and **Subagents (`runs`, `requests`, `% share`, `output`, `tok/s`)**.
   - Inline SVG charts for per-request context growth/cache split and token speed, plus **Subagents** breakdown & drill-down tab, parent conversation subagent rollups, model breakdown, searchable conversation list, and request timeline.
+- **Customization Settings & Themes (`${PLUGIN_DATA}/settings.json`)**:
+  - Switch live between **Auto (Host)**, **Light**, and **Dark** themes.
+  - Configure default timeframe, auto-refresh interval, compact HUD mode, and custom Context Warning/Danger thresholds.
+- **Task Sound Effects**:
+  - Synthesized Web Audio cues + background OS WAV chimes (via `Stop` hook) for **Turn Complete**, **Error / Budget Alert**, **Context Threshold Crossed**, **Cache Reset Detected**, and **Subagent Completed**, with master mute, volume control, and **Test** buttons.
 - **Chat Report Tool & CLI** (`get_usage_report` / `skills/usage-monitor/scripts/usage_report.mjs`):
   - Query metrics in markdown or JSON (`--days 7`, `--all`, `--conversation <id>`, `--json`).
-- **Lightweight Timing Hooks** (`PreInvocation` + `Stop`):
-  - Captures exact millisecond turn durations in `${PLUGIN_DATA}/timings.jsonl` with zero per-tool hook overhead, while historical conversations fall back cleanly to transcript step timestamps.
 
 ## Install as an Antigravity Plugin
 
@@ -46,10 +49,15 @@ usage-monitor/
 │   └── scripts/usage_report.mjs
 ├── src/
 │   ├── metrics.mjs
+│   ├── settings.mjs
+│   ├── sound_wav.mjs
+│   ├── hook_timing.mjs
+│   ├── floating.mjs
 │   ├── cli.mjs
 │   ├── server.mjs
 │   └── ui/
 │       ├── app.ts
+│       ├── sound.ts
 │       └── template.html
 ├── scripts/
 │   ├── build.mjs

@@ -8,7 +8,10 @@ import {
   ListToolsRequestSchema,
   ReadResourceRequestSchema,
 } from '@modelcontextprotocol/sdk/types.js';
+import { launchFloatingWindow } from './floating.mjs';
 import { collectUsageData, formatMarkdownReport } from './metrics.mjs';
+import { loadSettings, resolveDataDir, saveSettings } from './settings.mjs';
+import { SOUND_KINDS, playSystemSound } from './sound_wav.mjs';
 
 const APP_URI = 'ui://usage-monitor/app.html';
 const APP_MIME = 'text/html;profile=mcp-app';
@@ -21,7 +24,7 @@ function getDataDirArg(argv) {
   return process.env.PLUGIN_DATA || null;
 }
 
-const DATA_DIR = getDataDirArg(process.argv.slice(2));
+const DATA_DIR = resolveDataDir(getDataDirArg(process.argv.slice(2)));
 
 function readAppHtml() {
   const overridePath = process.env.USAGE_MONITOR_APP_HTML;
@@ -30,7 +33,7 @@ function readAppHtml() {
 }
 
 const server = new Server(
-  { name: 'usage-monitor', version: '1.1.0' },
+  { name: 'usage-monitor', version: '1.2.0' },
   { capabilities: { tools: {}, resources: {} } },
 );
 
@@ -39,7 +42,7 @@ const INPUT_SCHEMA = {
   properties: {
     days: {
       type: 'number',
-      description: 'Lookback window in days (0 for all time, default 7).',
+      description: 'Lookback window in days (0 for all time, default from saved settings).',
     },
     conversationId: {
       type: 'string',
@@ -83,23 +86,31 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
       name: 'open_usage_monitor',
       title: 'Usage Monitor',
       description:
-        'Open the interactive Usage Monitor dashboard showing token speed (tok/s), context window usage, prompt cache hit rate, and request counts.',
+        'Open the interactive Usage Monitor dashboard showing token speed (tok/s), context window usage, prompt cache hit rate, request counts, subagents, themes, and sound settings.',
       inputSchema: INPUT_SCHEMA,
       _meta: {
         ui: { resourceUri: APP_URI },
         'com.google.antigravity/ui': {
-          entrypoints: [
-            { type: 'aux_pane', title: 'Usage Monitor' },
-            { type: 'global', title: 'Usage Monitor' },
-          ],
+          entrypoints: [{ type: 'aux_pane', title: 'Usage Monitor' }],
         },
+      },
+    },
+    {
+      name: 'open_floating_monitor',
+      title: 'Open Floating Usage Monitor',
+      description:
+        'Launch the Usage Monitor in a standalone floating desktop panel window (chromeless Edge/Chrome app window with live auto-refresh, themes, sound alerts, and optional always-on-top pin).',
+      inputSchema: {
+        type: 'object',
+        properties: {},
+        additionalProperties: false,
       },
     },
     {
       name: 'get_usage_report',
       title: 'Get Usage Report',
       description:
-        'Return a concise markdown and structured usage telemetry summary (token speed, context usage, cache hit rate, request counts) without opening the UI pane.',
+        'Return a concise markdown and structured usage telemetry summary (token speed, context usage, cache hit rate, request counts, subagents) without opening the UI pane.',
       inputSchema: INPUT_SCHEMA,
     },
     {
@@ -111,12 +122,74 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
         ui: { visibility: ['app'] },
       },
     },
+    {
+      name: 'save_usage_settings',
+      title: 'Save Usage Settings',
+      description: 'App-only tool to persist theme, sound, threshold, and panel preferences.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          settings: { type: 'object' },
+        },
+      },
+      _meta: {
+        ui: { visibility: ['app'] },
+      },
+    },
+    {
+      name: 'play_usage_sound',
+      title: 'Play Usage Sound',
+      description: 'App-only tool to play an OS audio cue via PowerShell/afplay/aplay.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          kind: { type: 'string', enum: SOUND_KINDS },
+          volume: { type: 'number' },
+        },
+        required: ['kind'],
+      },
+      _meta: {
+        ui: { visibility: ['app'] },
+      },
+    },
   ],
 }));
 
 server.setRequestHandler(CallToolRequestSchema, async (request) => {
   const name = request.params.name;
   const args = request.params.arguments || {};
+
+  if (name === 'open_floating_monitor') {
+    const res = await launchFloatingWindow({ dataDir: DATA_DIR, readAppHtml });
+    return {
+      content: [
+        {
+          type: 'text',
+          text: `Launched floating Usage Monitor panel in ${res.browser} (${res.url})${res.alwaysOnTop ? ' [Always on Top]' : ''}.`,
+        },
+      ],
+      structuredContent: res,
+    };
+  }
+
+  if (name === 'save_usage_settings') {
+    const patch = args.settings && typeof args.settings === 'object' ? args.settings : args;
+    const settings = saveSettings(DATA_DIR, patch);
+    return {
+      content: [{ type: 'text', text: 'Saved Usage Monitor settings.' }],
+      structuredContent: { settings },
+    };
+  }
+
+  if (name === 'play_usage_sound') {
+    const settings = loadSettings(DATA_DIR);
+    const vol = args.volume !== undefined ? Number(args.volume) : settings.sounds.volume;
+    const result = playSystemSound(args.kind || 'turn_complete', { dataDir: DATA_DIR, volume: vol });
+    return {
+      content: [{ type: 'text', text: result.ok ? `Played ${args.kind}` : `Sound error: ${result.error}` }],
+      structuredContent: result,
+    };
+  }
 
   if (
     name !== 'open_usage_monitor' &&
@@ -126,16 +199,20 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
     throw new Error(`Unknown tool: ${name}`);
   }
 
-  const days = args.days !== undefined ? Number(args.days) : 7;
-  const conversationId = typeof args.conversationId === 'string' && args.conversationId.trim()
-    ? args.conversationId.trim()
-    : null;
+  const settings = loadSettings(DATA_DIR);
+  const days = args.days !== undefined ? Number(args.days) : settings.defaultTimeframeDays;
+  const conversationId =
+    typeof args.conversationId === 'string' && args.conversationId.trim()
+      ? args.conversationId.trim()
+      : null;
 
   const data = collectUsageData({
-    days: Number.isFinite(days) ? days : 7,
+    days: Number.isFinite(days) ? days : settings.defaultTimeframeDays,
     conversationId,
     dataDir: DATA_DIR,
   });
+
+  const payload = { ...data, settings };
 
   if (name === 'refresh_usage_data') {
     return {
@@ -145,13 +222,13 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
           text: `Refreshed ${data.summary.requests} requests across ${data.totalConversationsScanned} conversations.`,
         },
       ],
-      structuredContent: data,
+      structuredContent: payload,
     };
   }
 
   return {
     content: [{ type: 'text', text: formatMarkdownReport(data) }],
-    structuredContent: data,
+    structuredContent: payload,
   };
 });
 

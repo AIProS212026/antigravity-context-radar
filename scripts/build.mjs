@@ -6,9 +6,11 @@ import esbuild from 'esbuild';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(__dirname, '..');
 const distDir = path.join(root, 'dist');
+const hooksDir = path.join(root, 'hooks');
 const skillScriptsDir = path.join(root, 'skills', 'usage-monitor', 'scripts');
 
 fs.mkdirSync(distDir, { recursive: true });
+fs.mkdirSync(hooksDir, { recursive: true });
 fs.mkdirSync(skillScriptsDir, { recursive: true });
 
 // 1. Bundle browser UI and inject into self-contained dist/app.html
@@ -51,7 +53,17 @@ await esbuild.build({
   target: 'node20',
 });
 
-// 3. Bundle standalone CLI helper into skills/usage-monitor/scripts/usage_report.mjs
+// 3. Bundle timing + sound hook into hooks/record_timing.mjs (zero external imports)
+await esbuild.build({
+  entryPoints: [path.join(root, 'src', 'hook_timing.mjs')],
+  outfile: path.join(hooksDir, 'record_timing.mjs'),
+  bundle: true,
+  format: 'esm',
+  platform: 'node',
+  target: 'node20',
+});
+
+// 4. Bundle standalone CLI helper into skills/usage-monitor/scripts/usage_report.mjs
 await esbuild.build({
   entryPoints: [path.join(root, 'src', 'cli.mjs')],
   outfile: path.join(skillScriptsDir, 'usage_report.mjs'),
@@ -61,4 +73,6 @@ await esbuild.build({
   target: 'node20',
 });
 
-console.log('Built dist/app.html, dist/server.cjs, and skills/usage-monitor/scripts/usage_report.mjs');
+console.log(
+  'Built dist/app.html, dist/server.cjs, hooks/record_timing.mjs, and skills/usage-monitor/scripts/usage_report.mjs',
+);

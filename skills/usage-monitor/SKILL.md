@@ -2,33 +2,41 @@
 name: usage-monitor
 description: >-
   Monitor Antigravity token speed (tok/s), context window usage, prompt cache
-  hit rate, and request counts across current and historical conversations. Use
-  when the user asks for usage telemetry, token throughput/speed, context
-  window fill, cache efficiency/resets, request counts, model breakdowns, or
-  wants to open the live Usage Monitor dashboard.
+  hit rate, request counts, and subagent runs across current and historical
+  conversations. Supports Light/Dark/Auto themes, task sound effects, and a
+  floating desktop panel. Use when the user asks for usage telemetry, token
+  throughput/speed, context window fill, cache efficiency/resets, request
+  counts, model/subagent breakdowns, or wants to open the side-pane or floating
+  Usage Monitor dashboard.
 ---
 
 # Usage Monitor
 
 Track Antigravity **token speed (`tok/s`)**, **context window usage**, **prompt
-cache efficiency**, and **request counts** across active and historical
-conversations.
+cache efficiency**, **request counts**, and **subagent runs** across active and
+historical conversations.
 
 ## When to Use Which Interface
 
-1. **Interactive Live Dashboard (Default for visual/live monitoring)**:
-   - Call the MCP tool `open_usage_monitor` (accepts optional `days` and
-     `conversationId`).
-   - It renders an interactive MCP App dashboard in the side pane (or inline),
-     and users can also open **Usage Monitor** anytime from the side pane `+`
-     menu or the left sidebar.
+1. **Floating Desktop Panel (`open_floating_monitor`)**:
+   - Call `open_floating_monitor` when the user asks for a **floating window /
+     floating panel / HUD** outside the sidebar.
+   - Launches a chromeless Edge/Chrome `--app=` window backed by a local
+     `127.0.0.1` loopback server with live auto-refresh, compact HUD mode,
+     themes, sound alerts, and optional Always-on-Top pinning.
+   - Users can also launch it anytime by clicking **Float** in the side-pane
+     dashboard header.
+
+2. **Side-Pane Dashboard (`open_usage_monitor`)**:
+   - Call `open_usage_monitor` (accepts optional `days` and `conversationId`) to
+     render the interactive MCP App dashboard in Antigravity's top-right side
+     pane (`+` menu → **Usage Monitor**).
    - After calling `open_usage_monitor`, keep your chat summary concise — avoid
      repeating huge raw tables that the dashboard already shows.
 
-2. **Text / Markdown Summary in Chat (Quick metrics or CLI)**:
+3. **Text / Markdown Summary in Chat (Quick metrics or CLI)**:
    - Call `get_usage_report` (optional `days`, `conversationId`) when the user
-     wants a concise markdown report directly in chat without opening the side
-     pane.
+     wants a concise markdown report directly in chat without opening a UI.
    - If the MCP server is unavailable, run the standalone CLI helper with
      `agy-node`:
      ```powershell
@@ -36,6 +44,20 @@ conversations.
      agy-node ./scripts/usage_report.mjs --conversation <conversation-id>
      agy-node ./scripts/usage_report.mjs --days 7 --json
      ```
+
+## Customization, Themes & Sound Effects
+
+Preferences persist in `${PLUGIN_DATA}/settings.json` across the side-pane UI,
+floating panel, and background hooks:
+
+- **Theme**: `Auto` (follows Antigravity host theme), `Light`, or `Dark`.
+- **Sound Effects**:
+  - **Background (`Stop` hook)**: Plays synthesized WAV chimes for **Turn
+    Complete** (`NO_TOOL_CALL`) and **Error / Budget Alert** (`ERROR` /
+    `MAX_TOKEN_BUDGET_EXCEEDED`), with a `1500ms` cooldown.
+  - **Live Dashboard**: Plays Web Audio cues when **Context Threshold**
+    (warning/danger %), **Cache Reset**, or **Subagent Completed** triggers
+    fire, with master mute, volume slider, and per-cue **Test** buttons.
 
 ## Metric Definitions
 

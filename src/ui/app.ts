@@ -4,6 +4,7 @@ import {
   applyDocumentTheme,
   applyHostStyleVariables,
 } from '@modelcontextprotocol/ext-apps';
+import { playWebAudioCue, type SoundKind } from './sound';
 
 type RequestRecord = {
   index: number;
@@ -102,11 +103,33 @@ type SubagentTypeBreakdown = {
   peakTokensPerSec: number | null;
 };
 
+export type UserSettings = {
+  theme: 'auto' | 'light' | 'dark';
+  autoRefreshEnabled: boolean;
+  autoRefreshSeconds: number;
+  defaultTimeframeDays: number;
+  compactMode: boolean;
+  showSubagentsInConversations: boolean;
+  contextWarningPct: number;
+  contextDangerPct: number;
+  floatingAlwaysOnTop: boolean;
+  sounds: {
+    enabled: boolean;
+    volume: number;
+    onTurnComplete: boolean;
+    onError: boolean;
+    onContextThreshold: boolean;
+    onCacheReset: boolean;
+    onSubagentComplete: boolean;
+  };
+};
+
 type UsagePayload = {
   generatedAt: string;
   timeframeDays: number;
   timingHookActive: boolean;
   totalConversationsScanned: number;
+  settings?: UserSettings;
   summary: {
     requests: number;
     compactionRequests: number;
@@ -178,9 +201,42 @@ type UsagePayload = {
     | null;
 };
 
-const app = new App({ name: 'Usage Monitor', version: '1.1.0' }, {});
+type StandaloneConfig = {
+  token: string;
+  alwaysOnTop?: boolean;
+};
+
+const DEFAULT_SETTINGS: UserSettings = {
+  theme: 'auto',
+  autoRefreshEnabled: false,
+  autoRefreshSeconds: 5,
+  defaultTimeframeDays: 7,
+  compactMode: false,
+  showSubagentsInConversations: false,
+  contextWarningPct: 70,
+  contextDangerPct: 85,
+  floatingAlwaysOnTop: true,
+  sounds: {
+    enabled: true,
+    volume: 0.6,
+    onTurnComplete: true,
+    onError: true,
+    onContextThreshold: true,
+    onCacheReset: true,
+    onSubagentComplete: true,
+  },
+};
+
+const standaloneCfg: StandaloneConfig | null =
+  ((window as unknown as { __UM_STANDALONE__?: StandaloneConfig }).__UM_STANDALONE__) || null;
+
+const app = standaloneCfg ? null : new App({ name: 'Usage Monitor', version: '1.2.0' }, {});
 
 let data: UsagePayload | null = null;
+let settings: UserSettings = structuredClone(DEFAULT_SETTINGS);
+let settingsInitialized = false;
+let hostContextCache: ReturnType<App['getHostContext']> | undefined;
+
 let scope: 'global' | 'conversation' = 'global';
 let activeTab: 'overview' | 'subagents' | 'conversations' | 'timeline' = 'overview';
 let selectedDays = 7;
@@ -188,35 +244,47 @@ let selectedConvId: string | null = null;
 let searchQuery = '';
 let subagentSearchQuery = '';
 let includeSubagentsInConvTab = false;
+let showSettings = false;
 let autoRefresh = false;
 let autoTimer: number | null = null;
 let inFlight = false;
 let lastError: string | null = null;
+let statusNotice: string | null = null;
 let bootStage = 'Connecting to Antigravity host...';
 const sdkErrors: string[] = [];
 const seenMessages: string[] = [];
 
-window.addEventListener('message', (ev: MessageEvent) => {
-  if (seenMessages.length >= 10) return;
-  const d = ev.data;
-  if (d && typeof d === 'object') {
-    const rec = d as Record<string, unknown>;
-    seenMessages.push(
-      `rpc=${String(rec.jsonrpc ?? '-')} method=${String(rec.method ?? '-')} id=${String(rec.id ?? '-')} sameSrc=${ev.source === window.parent}`,
-    );
-  } else {
-    seenMessages.push(`non-object(${typeof d}) sameSrc=${ev.source === window.parent}`);
-  }
-});
+let prevSnapshot: {
+  cacheResets: number;
+  subagentRuns: number;
+  contextPct: number;
+} | null = null;
 
-app.onerror = (err) => {
-  if (sdkErrors.length < 10) {
-    sdkErrors.push(err instanceof Error ? err.message : String(err));
+if (!standaloneCfg) {
+  window.addEventListener('message', (ev: MessageEvent) => {
+    if (seenMessages.length >= 10) return;
+    const d = ev.data;
+    if (d && typeof d === 'object') {
+      const rec = d as Record<string, unknown>;
+      seenMessages.push(
+        `rpc=${String(rec.jsonrpc ?? '-')} method=${String(rec.method ?? '-')} id=${String(rec.id ?? '-')} sameSrc=${ev.source === window.parent}`,
+      );
+    } else {
+      seenMessages.push(`non-object(${typeof d}) sameSrc=${ev.source === window.parent}`);
+    }
+  });
+
+  if (app) {
+    app.onerror = (err) => {
+      if (sdkErrors.length < 10) {
+        sdkErrors.push(err instanceof Error ? err.message : String(err));
+      }
+      if (!data && !lastError) {
+        render();
+      }
+    };
   }
-  if (!data && !lastError) {
-    render();
-  }
-};
+}
 
 function esc(str: string | number | null | undefined): string {
   return String(str ?? '')
@@ -248,14 +316,236 @@ function fmtTime(iso: string | null): string {
   return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
 }
 
-function applyContextTheme(ctx: ReturnType<App['getHostContext']>) {
-  if (!ctx) return;
-  if (ctx.theme) {
-    applyDocumentTheme(ctx.theme);
-    document.documentElement.setAttribute('data-theme', ctx.theme);
+function applyUserTheme() {
+  const rootEl = document.documentElement;
+  if (settings.theme === 'light' || settings.theme === 'dark') {
+    rootEl.setAttribute('data-theme-mode', 'override');
+    rootEl.setAttribute('data-theme', settings.theme);
+    rootEl.style.colorScheme = settings.theme;
+  } else {
+    rootEl.setAttribute('data-theme-mode', 'auto');
+    if (hostContextCache) {
+      if (hostContextCache.theme) {
+        applyDocumentTheme(hostContextCache.theme);
+        rootEl.setAttribute('data-theme', hostContextCache.theme);
+      }
+      if (hostContextCache.styles?.variables) {
+        applyHostStyleVariables(hostContextCache.styles.variables);
+      }
+    } else {
+      const prefersLight =
+        typeof window.matchMedia === 'function' &&
+        window.matchMedia('(prefers-color-scheme: light)').matches;
+      const fallback = prefersLight ? 'light' : 'dark';
+      rootEl.setAttribute('data-theme', fallback);
+      rootEl.style.colorScheme = fallback;
+    }
   }
-  if (ctx.styles?.variables) {
-    applyHostStyleVariables(ctx.styles.variables);
+  rootEl.setAttribute('data-compact', settings.compactMode ? 'true' : 'false');
+}
+
+function applyContextTheme(ctx: ReturnType<App['getHostContext']>) {
+  hostContextCache = ctx;
+  applyUserTheme();
+}
+
+function notifyNotice(msg: string) {
+  statusNotice = msg;
+  render();
+  window.setTimeout(() => {
+    if (statusNotice === msg) {
+      statusNotice = null;
+      render();
+    }
+  }, 3500);
+}
+
+function configureAutoRefreshTimer(enabled: boolean) {
+  autoRefresh = enabled;
+  if (autoTimer !== null) {
+    window.clearInterval(autoTimer);
+    autoTimer = null;
+  }
+  if (autoRefresh) {
+    const ms = Math.max(3, Number(settings.autoRefreshSeconds || 5)) * 1000;
+    autoTimer = window.setInterval(() => {
+      void refreshData(selectedDays, selectedConvId);
+    }, ms);
+  }
+}
+
+async function apiFetchUsage(days: number, convId: string | null): Promise<UsagePayload | null> {
+  if (standaloneCfg) {
+    const qs = new URLSearchParams({ days: String(days) });
+    if (convId) qs.set('conversationId', convId);
+    const resp = await fetch(`/api/usage?${qs.toString()}`, {
+      headers: { 'x-um-token': standaloneCfg.token },
+    });
+    if (!resp.ok) throw new Error(`HTTP ${resp.status} fetching usage`);
+    return (await resp.json()) as UsagePayload;
+  }
+  if (!app) return null;
+  const res = await app.callServerTool({
+    name: 'refresh_usage_data',
+    arguments: {
+      days,
+      ...(convId ? { conversationId: convId } : {}),
+    },
+  });
+  return (res?.structuredContent as UsagePayload) || null;
+}
+
+async function apiSaveSettings(patch: Partial<UserSettings> & { sounds?: Partial<UserSettings['sounds']> }) {
+  settings = {
+    ...settings,
+    ...patch,
+    sounds: {
+      ...settings.sounds,
+      ...(patch.sounds || {}),
+    },
+  };
+  applyUserTheme();
+  render();
+
+  try {
+    if (standaloneCfg) {
+      const resp = await fetch('/api/settings', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-um-token': standaloneCfg.token,
+        },
+        body: JSON.stringify({ settings: patch }),
+      });
+      if (resp.ok) {
+        const out = (await resp.json()) as { settings?: UserSettings };
+        if (out.settings) settings = out.settings;
+      }
+    } else if (app) {
+      const res = await app.callServerTool({
+        name: 'save_usage_settings',
+        arguments: { settings: patch },
+      });
+      const out = res?.structuredContent as { settings?: UserSettings } | undefined;
+      if (out?.settings) settings = out.settings;
+    }
+    applyUserTheme();
+    render();
+  } catch (err) {
+    lastError = err instanceof Error ? err.message : String(err);
+    render();
+  }
+}
+
+async function apiPlaySound(kind: SoundKind, volume = settings.sounds.volume) {
+  const playedWeb = playWebAudioCue(kind, volume);
+  if (playedWeb) return;
+  try {
+    if (standaloneCfg) {
+      await fetch('/api/sound', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-um-token': standaloneCfg.token,
+        },
+        body: JSON.stringify({ kind, volume }),
+      });
+    } else if (app) {
+      await app.callServerTool({
+        name: 'play_usage_sound',
+        arguments: { kind, volume },
+      });
+    }
+  } catch {
+    // Ignore audio errors.
+  }
+}
+
+async function apiOpenFloating() {
+  if (!app) return;
+  try {
+    const res = await app.callServerTool({
+      name: 'open_floating_monitor',
+      arguments: {},
+    });
+    const out = res?.structuredContent as { browser?: string } | undefined;
+    notifyNotice(`Floating panel opened (${out?.browser || 'window'})`);
+  } catch (err) {
+    lastError = err instanceof Error ? err.message : String(err);
+    render();
+  }
+}
+
+async function apiTogglePin() {
+  if (!standaloneCfg) return;
+  const next = !settings.floatingAlwaysOnTop;
+  settings = { ...settings, floatingAlwaysOnTop: next };
+  render();
+  try {
+    const resp = await fetch('/api/pin', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-um-token': standaloneCfg.token,
+      },
+      body: JSON.stringify({ alwaysOnTop: next }),
+    });
+    if (resp.ok) {
+      const out = (await resp.json()) as { alwaysOnTop?: boolean };
+      if (typeof out.alwaysOnTop === 'boolean') {
+        settings.floatingAlwaysOnTop = out.alwaysOnTop;
+      }
+      notifyNotice(settings.floatingAlwaysOnTop ? 'Pinned on top' : 'Unpinned');
+    }
+  } catch (err) {
+    lastError = err instanceof Error ? err.message : String(err);
+    render();
+  }
+}
+
+function handlePayloadUpdate(next: UsagePayload) {
+  if (next.settings && !settingsInitialized) {
+    settings = next.settings;
+    settingsInitialized = true;
+    includeSubagentsInConvTab = settings.showSubagentsInConversations;
+    applyUserTheme();
+    configureAutoRefreshTimer(standaloneCfg ? true : settings.autoRefreshEnabled);
+  }
+
+  const nextCtxPct = next.selectedConversation?.currentContextPct ?? next.summary.peakContextPct;
+
+  if (prevSnapshot && settings.sounds.enabled && settings.sounds.volume > 0) {
+    if (
+      settings.sounds.onContextThreshold &&
+      ((prevSnapshot.contextPct < settings.contextDangerPct &&
+        nextCtxPct >= settings.contextDangerPct) ||
+        (prevSnapshot.contextPct < settings.contextWarningPct &&
+          nextCtxPct >= settings.contextWarningPct))
+    ) {
+      void apiPlaySound('context_threshold', settings.sounds.volume);
+    } else if (
+      settings.sounds.onCacheReset &&
+      next.summary.cacheResets > prevSnapshot.cacheResets
+    ) {
+      void apiPlaySound('cache_reset', settings.sounds.volume);
+    } else if (
+      settings.sounds.onSubagentComplete &&
+      next.summary.subagentRuns > prevSnapshot.subagentRuns
+    ) {
+      void apiPlaySound('subagent_complete', settings.sounds.volume);
+    }
+  }
+
+  prevSnapshot = {
+    cacheResets: next.summary.cacheResets,
+    subagentRuns: next.summary.subagentRuns,
+    contextPct: nextCtxPct,
+  };
+
+  data = next;
+  selectedDays = next.timeframeDays;
+  if (next.selectedConversation) {
+    selectedConvId = next.selectedConversation.id;
   }
 }
 
@@ -265,20 +555,8 @@ async function refreshData(days = selectedDays, convId = selectedConvId) {
   lastError = null;
   render();
   try {
-    const res = await app.callServerTool({
-      name: 'refresh_usage_data',
-      arguments: {
-        days,
-        ...(convId ? { conversationId: convId } : {}),
-      },
-    });
-    if (res?.structuredContent) {
-      data = res.structuredContent as UsagePayload;
-      selectedDays = data.timeframeDays;
-      if (data.selectedConversation) {
-        selectedConvId = data.selectedConversation.id;
-      }
-    }
+    const next = await apiFetchUsage(days, convId);
+    if (next) handlePayloadUpdate(next);
   } catch (err) {
     lastError = err instanceof Error ? err.message : String(err);
   } finally {
@@ -295,16 +573,7 @@ function selectConversation(id: string, tab: 'overview' | 'timeline' = 'timeline
 }
 
 function toggleAutoRefresh() {
-  autoRefresh = !autoRefresh;
-  if (autoTimer !== null) {
-    window.clearInterval(autoTimer);
-    autoTimer = null;
-  }
-  if (autoRefresh) {
-    autoTimer = window.setInterval(() => {
-      void refreshData(selectedDays, selectedConvId);
-    }, 5000);
-  }
+  configureAutoRefreshTimer(!autoRefresh);
   render();
 }
 
@@ -404,7 +673,7 @@ function renderSubagentCard(sel: UsagePayload['selectedConversation']): string {
           <div class="card-sub">
             ${
               sel.parentConversationId
-                ? `<button type="button" class="btn-outline" data-parent-id="${esc(sel.parentConversationId)}">&larr; Parent: ${esc(sel.parentTitle || sel.parentConversationId.slice(0, 8))}</button>`
+                ? `<button type="button" class="btn-outline btn-sm" data-parent-id="${esc(sel.parentConversationId)}">&larr; Parent: ${esc(sel.parentTitle || sel.parentConversationId.slice(0, 8))}</button>`
                 : 'Parent conversation unknown'
             }
           </div>
@@ -437,6 +706,116 @@ function renderSubagentCard(sel: UsagePayload['selectedConversation']): string {
   `;
 }
 
+function renderSettingsPanel(): string {
+  if (!showSettings) return '';
+  const snd = settings.sounds;
+  const volPct = Math.round(snd.volume * 100);
+  const soundTriggers: Array<[keyof UserSettings['sounds'], SoundKind, string]> = [
+    ['onTurnComplete', 'turn_complete', 'Turn Complete (Hook)'],
+    ['onError', 'error_alert', 'Error / Budget Alert (Hook)'],
+    ['onContextThreshold', 'context_threshold', 'Context Threshold Crossed'],
+    ['onCacheReset', 'cache_reset', 'Cache Reset Detected'],
+    ['onSubagentComplete', 'subagent_complete', 'Subagent Completed'],
+  ];
+
+  return `
+    <div class="settings-panel" id="settings-panel">
+      <div class="panel-title" style="margin-bottom:0">
+        <span>Customization Settings</span>
+        <div class="controls">
+          <button type="button" id="btn-reset-settings" class="btn-outline btn-sm">Reset Defaults</button>
+          <button type="button" id="btn-close-settings" class="btn-outline btn-sm">Close</button>
+        </div>
+      </div>
+      <div class="settings-grid">
+        <div class="setting-group">
+          <div class="setting-group-title">Appearance &amp; Layout</div>
+          <div class="setting-row">
+            <span>Theme</span>
+            <div class="pill-group">
+              ${(['auto', 'light', 'dark'] as const)
+                .map(
+                  (t) =>
+                    `<button type="button" data-set-theme="${t}" class="btn-sm ${settings.theme === t ? 'active' : ''}">${t === 'auto' ? 'Auto' : t === 'light' ? 'Light' : 'Dark'}</button>`,
+                )
+                .join('')}
+            </div>
+          </div>
+          <div class="setting-row">
+            <label><input type="checkbox" id="set-compact" ${settings.compactMode ? 'checked' : ''}/> Compact HUD Mode</label>
+          </div>
+          <div class="setting-row">
+            <label><input type="checkbox" id="set-show-subs" ${settings.showSubagentsInConversations ? 'checked' : ''}/> Show subagents in Conversations</label>
+          </div>
+          <div class="setting-row">
+            <label><input type="checkbox" id="set-pin-default" ${settings.floatingAlwaysOnTop ? 'checked' : ''}/> Floating Panel Always on Top</label>
+          </div>
+        </div>
+
+        <div class="setting-group">
+          <div class="setting-group-title">Polling &amp; Thresholds</div>
+          <div class="setting-row">
+            <span>Default Timeframe</span>
+            <select id="set-timeframe" style="min-width:95px;flex:0">
+              ${[
+                [1, '24h'],
+                [7, '7 days'],
+                [30, '30 days'],
+                [0, 'All time'],
+              ]
+                .map(
+                  ([d, lbl]) =>
+                    `<option value="${d}" ${settings.defaultTimeframeDays === d ? 'selected' : ''}>${lbl}</option>`,
+                )
+                .join('')}
+            </select>
+          </div>
+          <div class="setting-row">
+            <label><input type="checkbox" id="set-autorefresh" ${settings.autoRefreshEnabled ? 'checked' : ''}/> Auto-refresh on open</label>
+            <select id="set-refresh-sec" style="min-width:75px;flex:0">
+              ${[3, 5, 10, 30]
+                .map(
+                  (s) =>
+                    `<option value="${s}" ${settings.autoRefreshSeconds === s ? 'selected' : ''}>${s}s</option>`,
+                )
+                .join('')}
+            </select>
+          </div>
+          <div class="setting-row">
+            <span>Context Warn / Danger %</span>
+            <span style="display:inline-flex;gap:4px;align-items:center">
+              <input type="number" id="set-ctx-warn" min="10" max="95" value="${settings.contextWarningPct}" style="width:54px;padding:3px 5px" />
+              <span>/</span>
+              <input type="number" id="set-ctx-danger" min="20" max="100" value="${settings.contextDangerPct}" style="width:54px;padding:3px 5px" />
+            </span>
+          </div>
+        </div>
+
+        <div class="setting-group">
+          <div class="setting-group-title">Task Sound Effects</div>
+          <div class="setting-row">
+            <label><input type="checkbox" id="set-sound-enabled" ${snd.enabled ? 'checked' : ''}/> Enable Sound Effects</label>
+            <span style="display:inline-flex;align-items:center;gap:5px">
+              <input type="range" id="set-sound-vol" min="0" max="100" step="5" value="${volPct}" style="width:82px" />
+              <span class="mono" style="font-size:11px;width:32px;text-align:right">${volPct}%</span>
+            </span>
+          </div>
+          ${soundTriggers
+            .map(
+              ([key, kind, label]) => `
+            <div class="setting-row">
+              <label><input type="checkbox" data-sound-toggle="${key}" ${snd[key] ? 'checked' : ''}/> ${esc(label)}</label>
+              <button type="button" class="btn-outline btn-sm" data-sound-test="${kind}">Test</button>
+            </div>
+          `,
+            )
+            .join('')}
+        </div>
+      </div>
+    </div>
+  `;
+}
+
 function render() {
   const root = document.getElementById('root');
   if (!root) return;
@@ -452,7 +831,7 @@ function render() {
     </div>`;
     document.getElementById('btn-retry')?.addEventListener('click', () => {
       lastError = null;
-      bootStage = 'Connecting to Antigravity host...';
+      bootStage = standaloneCfg ? 'Loading Usage Monitor...' : 'Connecting to Antigravity host...';
       void init();
     });
     return;
@@ -468,7 +847,17 @@ function render() {
   const ctxPct =
     scope === 'conversation' && sel ? sel.currentContextPct : data.summary.peakContextPct;
   const ctxBarColor =
-    ctxPct >= 80 ? 'var(--danger)' : ctxPct >= 60 ? 'var(--warning)' : 'var(--accent-text)';
+    ctxPct >= settings.contextDangerPct
+      ? 'var(--danger)'
+      : ctxPct >= settings.contextWarningPct
+        ? 'var(--warning)'
+        : 'var(--accent-text)';
+  const ctxBadgeCls =
+    ctxPct >= settings.contextDangerPct
+      ? 'danger'
+      : ctxPct >= settings.contextWarningPct
+        ? 'warn'
+        : '';
   const cacheOverall =
     scope === 'conversation' && sel ? sel.cacheHitRate : data.summary.overallCacheHitRate;
   const speedBadge =
@@ -506,14 +895,20 @@ function render() {
   });
 
   const timeline = sel?.timeline || [];
-  const mainConvCount = data.summary.mainConversations ?? data.conversations.filter((c) => !c.isSubagent).length;
+  const mainConvCount =
+    data.summary.mainConversations ?? data.conversations.filter((c) => !c.isSubagent).length;
+
+  const themeLabel =
+    settings.theme === 'auto' ? 'Auto' : settings.theme === 'light' ? 'Light' : 'Dark';
 
   root.innerHTML = `
     <div class="header">
       <div class="title-wrap">
         <span class="title">Usage Monitor</span>
         <span class="badge ${data.timingHookActive ? 'ok' : ''}">${data.timingHookActive ? 'Hooks Active' : 'Transcript Mode'}</span>
+        ${standaloneCfg ? '<span class="badge ok">Floating</span>' : ''}
         ${inFlight ? '<span class="badge">Refreshing...</span>' : ''}
+        ${statusNotice ? `<span class="badge ok">${esc(statusNotice)}</span>` : ''}
       </div>
       <div class="controls">
         <div class="pill-group" role="group" aria-label="Timeframe">
@@ -530,11 +925,21 @@ function render() {
             .join('')}
         </div>
         <button type="button" id="btn-refresh" class="btn-outline">Refresh</button>
-        <button type="button" id="btn-auto" class="btn-outline ${autoRefresh ? 'active' : ''}">Auto 5s</button>
+        <button type="button" id="btn-auto" class="btn-outline ${autoRefresh ? 'active' : ''}">Auto ${settings.autoRefreshSeconds}s</button>
+        <button type="button" id="btn-theme-cycle" class="btn-outline" title="Cycle theme (Auto / Light / Dark)">Theme: ${themeLabel}</button>
+        <button type="button" id="btn-sound-mute" class="btn-outline ${settings.sounds.enabled ? 'active' : ''}">${settings.sounds.enabled ? 'Sound On' : 'Muted'}</button>
+        ${
+          standaloneCfg
+            ? `<button type="button" id="btn-compact-quick" class="btn-outline ${settings.compactMode ? 'active' : ''}">HUD</button>
+               <button type="button" id="btn-pin" class="btn-outline ${settings.floatingAlwaysOnTop ? 'active' : ''}">Pin</button>`
+            : `<button type="button" id="btn-float" class="btn-outline" title="Open in a standalone floating panel window">Float</button>`
+        }
+        <button type="button" id="btn-settings" class="btn-outline ${showSettings ? 'active' : ''}">Settings</button>
       </div>
     </div>
 
     ${lastError ? `<div class="badge danger">${esc(lastError)}</div>` : ''}
+    ${renderSettingsPanel()}
 
     <div class="scope-bar">
       <div class="pill-group" role="group" aria-label="Scope">
@@ -555,7 +960,7 @@ function render() {
       scope === 'conversation' && sel?.isSubagent && sel.parentConversationId
         ? `<div class="scope-bar">
             <span class="badge ok">Subagent: ${esc(sel.subagentType || 'subagent')}</span>
-            <button type="button" class="btn-outline" data-parent-id="${esc(sel.parentConversationId)}">&larr; Back to Parent: ${esc(sel.parentTitle || sel.parentConversationId.slice(0, 8))}</button>
+            <button type="button" class="btn-outline btn-sm" data-parent-id="${esc(sel.parentConversationId)}">&larr; Back to Parent: ${esc(sel.parentTitle || sel.parentConversationId.slice(0, 8))}</button>
           </div>`
         : ''
     }
@@ -568,7 +973,7 @@ function render() {
       </div>
 
       <div class="card">
-        <div class="card-label"><span>${scope === 'conversation' ? 'Current Context' : 'Peak Context'}</span><span class="badge ${ctxPct >= 80 ? 'danger' : ctxPct >= 60 ? 'warn' : ''}">${ctxPct}%</span></div>
+        <div class="card-label"><span>${scope === 'conversation' ? 'Current Context' : 'Peak Context'}</span><span class="badge ${ctxBadgeCls}">${ctxPct}%</span></div>
         <div class="card-value">${fmtTok(ctxUsed)} <span style="font-size:13px;font-weight:500;color:var(--text-secondary)">/ ${fmtTok(ctxWin)}</span></div>
         <div class="progress-track"><div class="progress-fill" style="width:${Math.min(100, ctxPct)}%;background:${ctxBarColor}"></div></div>
         <div class="card-sub">${scope === 'conversation' && sel ? `Peak: ${fmtTok(sel.peakContextTokens)} (${sel.peakContextPct}%)` : `Output total: ${fmtTok(activeMetrics.outputTokens)} tok`}</div>
@@ -781,7 +1186,7 @@ function render() {
                     </td>
                     <td>${
                       s.parentConversationId
-                        ? `<button type="button" class="btn-outline" data-parent-id="${esc(s.parentConversationId)}">${esc(s.parentTitle || s.parentConversationId.slice(0, 8))}</button>`
+                        ? `<button type="button" class="btn-outline btn-sm" data-parent-id="${esc(s.parentConversationId)}">${esc(s.parentTitle || s.parentConversationId.slice(0, 8))}</button>`
                         : '—'
                     }</td>
                     <td class="num">${fmtNum(s.requests)}</td>
@@ -956,6 +1361,121 @@ function render() {
     toggleAutoRefresh();
   });
 
+  document.getElementById('btn-theme-cycle')?.addEventListener('click', () => {
+    const order: Array<UserSettings['theme']> = ['auto', 'light', 'dark'];
+    const nextTheme = order[(order.indexOf(settings.theme) + 1) % order.length];
+    void apiSaveSettings({ theme: nextTheme });
+  });
+
+  document.getElementById('btn-sound-mute')?.addEventListener('click', () => {
+    void apiSaveSettings({ sounds: { enabled: !settings.sounds.enabled } });
+  });
+
+  document.getElementById('btn-settings')?.addEventListener('click', () => {
+    showSettings = !showSettings;
+    render();
+  });
+
+  document.getElementById('btn-close-settings')?.addEventListener('click', () => {
+    showSettings = false;
+    render();
+  });
+
+  document.getElementById('btn-reset-settings')?.addEventListener('click', () => {
+    void apiSaveSettings(structuredClone(DEFAULT_SETTINGS));
+  });
+
+  document.getElementById('btn-float')?.addEventListener('click', () => {
+    void apiOpenFloating();
+  });
+
+  document.getElementById('btn-compact-quick')?.addEventListener('click', () => {
+    void apiSaveSettings({ compactMode: !settings.compactMode });
+  });
+
+  document.getElementById('btn-pin')?.addEventListener('click', () => {
+    void apiTogglePin();
+  });
+
+  // Settings Panel bindings
+  root.querySelectorAll<HTMLButtonElement>('button[data-set-theme]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const t = btn.dataset.setTheme as UserSettings['theme'];
+      if (t === 'auto' || t === 'light' || t === 'dark') {
+        void apiSaveSettings({ theme: t });
+      }
+    });
+  });
+
+  document.getElementById('set-compact')?.addEventListener('change', (ev) => {
+    void apiSaveSettings({ compactMode: (ev.target as HTMLInputElement).checked });
+  });
+
+  document.getElementById('set-show-subs')?.addEventListener('change', (ev) => {
+    const val = (ev.target as HTMLInputElement).checked;
+    includeSubagentsInConvTab = val;
+    void apiSaveSettings({ showSubagentsInConversations: val });
+  });
+
+  document.getElementById('set-pin-default')?.addEventListener('change', (ev) => {
+    void apiSaveSettings({ floatingAlwaysOnTop: (ev.target as HTMLInputElement).checked });
+  });
+
+  document.getElementById('set-timeframe')?.addEventListener('change', (ev) => {
+    const d = Number((ev.target as HTMLSelectElement).value);
+    selectedDays = d;
+    void apiSaveSettings({ defaultTimeframeDays: d });
+    void refreshData(d, selectedConvId);
+  });
+
+  document.getElementById('set-autorefresh')?.addEventListener('change', (ev) => {
+    const checked = (ev.target as HTMLInputElement).checked;
+    void apiSaveSettings({ autoRefreshEnabled: checked });
+    configureAutoRefreshTimer(checked);
+    render();
+  });
+
+  document.getElementById('set-refresh-sec')?.addEventListener('change', (ev) => {
+    const secs = Number((ev.target as HTMLSelectElement).value);
+    void apiSaveSettings({ autoRefreshSeconds: secs });
+    if (autoRefresh) configureAutoRefreshTimer(true);
+    render();
+  });
+
+  document.getElementById('set-ctx-warn')?.addEventListener('change', (ev) => {
+    const val = Number((ev.target as HTMLInputElement).value);
+    void apiSaveSettings({ contextWarningPct: val });
+  });
+
+  document.getElementById('set-ctx-danger')?.addEventListener('change', (ev) => {
+    const val = Number((ev.target as HTMLInputElement).value);
+    void apiSaveSettings({ contextDangerPct: val });
+  });
+
+  document.getElementById('set-sound-enabled')?.addEventListener('change', (ev) => {
+    void apiSaveSettings({ sounds: { enabled: (ev.target as HTMLInputElement).checked } });
+  });
+
+  document.getElementById('set-sound-vol')?.addEventListener('change', (ev) => {
+    const v = Number((ev.target as HTMLInputElement).value) / 100;
+    void apiSaveSettings({ sounds: { volume: v } });
+  });
+
+  root.querySelectorAll<HTMLInputElement>('input[data-sound-toggle]').forEach((chk) => {
+    chk.addEventListener('change', () => {
+      const key = chk.dataset.soundToggle as keyof UserSettings['sounds'];
+      if (!key) return;
+      void apiSaveSettings({ sounds: { [key]: chk.checked } as Partial<UserSettings['sounds']> });
+    });
+  });
+
+  root.querySelectorAll<HTMLButtonElement>('button[data-sound-test]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const kind = btn.dataset.soundTest as SoundKind;
+      if (kind) void apiPlaySound(kind, settings.sounds.volume);
+    });
+  });
+
   document.getElementById('conv-select')?.addEventListener('change', (ev) => {
     const val = (ev.target as HTMLSelectElement).value;
     selectConversation(val, activeTab === 'timeline' ? 'timeline' : 'overview');
@@ -1012,26 +1532,33 @@ function render() {
   });
 }
 
-app.ontoolinput = () => {
-  if (!data) render();
-};
+if (app) {
+  app.ontoolinput = () => {
+    if (!data) render();
+  };
 
-app.ontoolresult = (result) => {
-  if (result?.structuredContent) {
-    data = result.structuredContent as UsagePayload;
-    selectedDays = data.timeframeDays;
-    if (data.selectedConversation) {
-      selectedConvId = data.selectedConversation.id;
+  app.ontoolresult = (result) => {
+    if (result?.structuredContent) {
+      handlePayloadUpdate(result.structuredContent as UsagePayload);
     }
-  }
-  render();
-};
+    render();
+  };
 
-app.onhostcontextchanged = (ctx) => {
-  applyContextTheme(ctx);
-};
+  app.onhostcontextchanged = (ctx) => {
+    applyContextTheme(ctx);
+  };
+}
 
 async function init() {
+  if (standaloneCfg) {
+    bootStage = 'Loading Usage Monitor...';
+    applyUserTheme();
+    render();
+    await refreshData(selectedDays, selectedConvId);
+    return;
+  }
+
+  if (!app) return;
   render();
   let timeoutId: number | null = null;
   try {

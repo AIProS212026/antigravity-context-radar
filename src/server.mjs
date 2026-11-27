@@ -34,7 +34,7 @@ function readAppHtml() {
 }
 
 const server = new Server(
-  { name: 'usage-monitor', version: '1.3.0' },
+  { name: 'usage-monitor', version: '1.3.1' },
   { capabilities: { tools: {}, resources: {} } },
 );
 
@@ -275,6 +275,23 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
 });
 
 async function main() {
+  const cleanup = () => {
+    try {
+      closeFloatingWidget(DATA_DIR);
+    } catch {
+      // Ignore cleanup errors on exit.
+    }
+  };
+  process.on('SIGINT', () => {
+    cleanup();
+    process.exit(0);
+  });
+  process.on('SIGTERM', () => {
+    cleanup();
+    process.exit(0);
+  });
+  process.on('exit', cleanup);
+
   const transport = new StdioServerTransport();
   await server.connect(transport);
 }

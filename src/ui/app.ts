@@ -236,7 +236,7 @@ const DEFAULT_SETTINGS: UserSettings = {
 const standaloneCfg: StandaloneConfig | null =
   ((window as unknown as { __UM_STANDALONE__?: StandaloneConfig }).__UM_STANDALONE__) || null;
 
-const app = standaloneCfg ? null : new App({ name: 'Usage Monitor', version: '1.3.0' }, {});
+const app = standaloneCfg ? null : new App({ name: 'Usage Monitor', version: '1.3.1' }, {});
 
 let data: UsagePayload | null = null;
 let settings: UserSettings = structuredClone(DEFAULT_SETTINGS);
@@ -813,8 +813,8 @@ function renderSettingsPage(): string {
           <div class="setting-row">
             <span>Opacity</span>
             <span style="display:inline-flex;align-items:center;gap:6px">
-              <input type="range" id="set-float-opacity" min="55" max="100" step="5" value="${opPct}" style="width:92px" />
-              <span class="mono" style="font-size:11px;width:36px;text-align:right">${opPct}%</span>
+              <input type="range" id="set-float-opacity" min="35" max="100" step="5" value="${opPct}" style="width:92px" />
+              <span id="lbl-float-opacity" class="mono" style="font-size:11px;width:36px;text-align:right">${opPct}%</span>
             </span>
           </div>
           <div class="setting-row">
@@ -1513,10 +1513,17 @@ function render() {
     });
   });
 
-  document.getElementById('set-float-opacity')?.addEventListener('change', (ev) => {
-    const val = Number((ev.target as HTMLInputElement).value) / 100;
-    void apiSaveSettings({ floatingOpacity: val });
-  });
+  const opacityInput = document.getElementById('set-float-opacity') as HTMLInputElement | null;
+  if (opacityInput) {
+    opacityInput.addEventListener('input', () => {
+      const lbl = document.getElementById('lbl-float-opacity');
+      if (lbl) lbl.textContent = `${opacityInput.value}%`;
+    });
+    opacityInput.addEventListener('change', () => {
+      const val = Number(opacityInput.value) / 100;
+      void apiSaveSettings({ floatingOpacity: val });
+    });
+  }
 
   document.getElementById('set-compact')?.addEventListener('change', (ev) => {
     void apiSaveSettings({ compactMode: (ev.target as HTMLInputElement).checked });

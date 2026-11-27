@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -8,6 +8,7 @@ import { loadSettings, resolveDataDir, saveSettings } from './settings.mjs';
 import { playSystemSound } from './sound_wav.mjs';
 
 let activeFloatingServer = null;
+let activeWidgetProc = null;
 
 function findBrowserExecutable() {
   if (process.platform === 'win32') {
@@ -72,17 +73,34 @@ export function setWindowAlwaysOnTop(pinned, { retry = false } = {}) {
   const psScript = `
 Add-Type -TypeDefinition @"
 using System;
+using System.Text;
+using System.Collections.Generic;
 using System.Runtime.InteropServices;
 public class UmWin32 {
-  [DllImport("user32.dll")]
-  public static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
+  public delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
+  [DllImport("user32.dll")] public static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowText(IntPtr hWnd, StringBuilder lpString, int nMaxCount);
+  [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hWnd);
+  [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
+  public static List<IntPtr> FindUsageMonitorWindows() {
+    var list = new List<IntPtr>();
+    EnumWindows((hwnd, lp) => {
+      if (!IsWindowVisible(hwnd)) return true;
+      var sb = new StringBuilder(256);
+      GetWindowText(hwnd, sb, sb.Capacity);
+      string title = sb.ToString();
+      if (title.Contains("Usage Monitor")) list.Add(hwnd);
+      return true;
+    }, IntPtr.Zero);
+    return list;
+  }
 }
 "@
 for ($i = 0; $i -lt ${attempts}; $i++) {
-  $procs = Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 -and $_.MainWindowTitle -like "*Usage Monitor*" }
-  if ($procs) {
-    foreach ($p in $procs) {
-      [UmWin32]::SetWindowPos($p.MainWindowHandle, [IntPtr](${flag}), 0, 0, 0, 0, 0x0003) | Out-Null
+  $hwnds = [UmWin32]::FindUsageMonitorWindows()
+  if ($hwnds.Count -gt 0) {
+    foreach ($h in $hwnds) {
+      [UmWin32]::SetWindowPos($h, [IntPtr](${flag}), 0, 0, 0, 0, 0x0013) | Out-Null
     }
     break
   }
@@ -91,13 +109,66 @@ for ($i = 0; $i -lt ${attempts}; $i++) {
 `.trim();
 
   try {
-    const child = spawn(
+    spawn(
       'powershell.exe',
-      ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command', psScript],
-      { detached: true, stdio: 'ignore', windowsHide: true },
+      ['-NoProfile', '-NonInteractive', '-Command', psScript],
+      { stdio: 'ignore', windowsHide: true },
     );
-    child.unref();
     return true;
+  } catch {
+    return false;
+  }
+}
+
+function focusExistingBrowserWindow(pinned) {
+  if (process.platform !== 'win32') return false;
+  const flag = pinned ? '-1' : '-2';
+  const psScript = `
+Add-Type -TypeDefinition @"
+using System;
+using System.Text;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+public class UmFocusWin {
+  public delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
+  [DllImport("user32.dll")] public static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowText(IntPtr hWnd, StringBuilder lpString, int nMaxCount);
+  [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hWnd);
+  [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
+  [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
+  public static List<IntPtr> Find() {
+    var list = new List<IntPtr>();
+    EnumWindows((hwnd, lp) => {
+      if (!IsWindowVisible(hwnd)) return true;
+      var sb = new StringBuilder(256);
+      GetWindowText(hwnd, sb, sb.Capacity);
+      string t = sb.ToString();
+      if (t.Contains("Usage Monitor") && !t.Contains("Usage Monitor HUD")) list.Add(hwnd);
+      return true;
+    }, IntPtr.Zero);
+    return list;
+  }
+}
+"@
+$wins = [UmFocusWin]::Find()
+if ($wins.Count -gt 0) {
+  foreach ($h in $wins) {
+    [UmFocusWin]::ShowWindow($h, 9) | Out-Null
+    [UmFocusWin]::SetForegroundWindow($h) | Out-Null
+    [UmFocusWin]::SetWindowPos($h, [IntPtr](${flag}), 0, 0, 0, 0, 0x0013) | Out-Null
+  }
+  Write-Output "FOCUSED"
+}
+`.trim();
+
+  try {
+    const res = spawnSync(
+      'powershell.exe',
+      ['-NoProfile', '-NonInteractive', '-Command', psScript],
+      { encoding: 'utf8', windowsHide: true },
+    );
+    return String(res.stdout || '').includes('FOCUSED');
   } catch {
     return false;
   }
@@ -169,28 +240,58 @@ function buildHudPayload(dataDir) {
 export function closeFloatingWidget(dataDir = null) {
   const dir = resolveDataDir(dataDir);
   const pidFile = path.join(dir, 'floating_widget.pid');
-  if (!fs.existsSync(pidFile)) {
-    return { closed: false, reason: 'not_running' };
-  }
   let closed = false;
-  try {
-    const pid = Number(fs.readFileSync(pidFile, 'utf8').trim());
-    if (Number.isInteger(pid) && pid > 0) {
-      try {
-        process.kill(pid);
+
+  if (activeWidgetProc) {
+    try {
+      if (activeWidgetProc.exitCode === null) {
+        activeWidgetProc.kill();
         closed = true;
-      } catch {
-        closed = false;
       }
+    } catch {
+      // Ignore kill errors.
     }
-  } catch {
-    // Ignore unreadable pid file.
+    activeWidgetProc = null;
   }
-  try {
-    fs.unlinkSync(pidFile);
-  } catch {
-    // Ignore unlink failure.
+
+  if (fs.existsSync(pidFile)) {
+    try {
+      const pid = Number(fs.readFileSync(pidFile, 'utf8').trim());
+      if (Number.isInteger(pid) && pid > 0) {
+        try {
+          process.kill(pid);
+          closed = true;
+        } catch {
+          // Ignore ESRCH.
+        }
+      }
+    } catch {
+      // Ignore unreadable pid file.
+    }
+    try {
+      fs.unlinkSync(pidFile);
+    } catch {
+      // Ignore unlink failure.
+    }
   }
+
+  if (process.platform === 'win32') {
+    const escapedDir = dir.replace(/'/g, "''");
+    const sweep = `
+Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" -ErrorAction SilentlyContinue |
+  Where-Object { $_.CommandLine -like '*floating_widget.ps1*' -and $_.CommandLine -like '*${escapedDir}*' } |
+  ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+`.trim();
+    try {
+      spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', sweep], {
+        windowsHide: true,
+        stdio: 'ignore',
+      });
+    } catch {
+      // Ignore sweep failures.
+    }
+  }
+
   return { closed };
 }
 
@@ -327,13 +428,14 @@ export async function launchFloatingWindow({
   if (process.platform === 'win32' && mode !== 'window' && fs.existsSync(widgetScript)) {
     closeFloatingWidget(dir);
     fs.mkdirSync(dir, { recursive: true });
+
+    // Do NOT pass detached: true or -WindowStyle Hidden on Windows PowerShell 5.1;
+    // windowsHide: true hides the console cleanly without causing PowerShell to exit early.
     const child = spawn(
       'powershell.exe',
       [
         '-NoProfile',
         '-NonInteractive',
-        '-WindowStyle',
-        'Hidden',
         '-STA',
         '-ExecutionPolicy',
         'Bypass',
@@ -346,15 +448,38 @@ export async function launchFloatingWindow({
         '-DataDir',
         dir,
       ],
-      { detached: true, stdio: 'ignore', windowsHide: true },
+      { stdio: 'ignore', windowsHide: true },
     );
-    child.unref();
+
+    activeWidgetProc = child;
+    child.once('exit', () => {
+      if (activeWidgetProc === child) activeWidgetProc = null;
+    });
+
+    await new Promise((r) => setTimeout(r, 250));
+    const alive = child.exitCode === null;
+    if (!alive) {
+      throw new Error(`Floating HUD process exited immediately with code ${child.exitCode}`);
+    }
 
     return {
       launched: true,
       mode: 'widget',
       widgetType: 'wpf-floating-hud',
+      pid: child.pid,
       url: srv.url,
+      alwaysOnTop: settings.floatingAlwaysOnTop,
+    };
+  }
+
+  // Full browser window mode: reuse existing window if already open (single-instance).
+  if (focusExistingBrowserWindow(settings.floatingAlwaysOnTop)) {
+    return {
+      launched: true,
+      mode: 'window',
+      reused: true,
+      url: srv.url,
+      browser: 'existing-window',
       alwaysOnTop: settings.floatingAlwaysOnTop,
     };
   }
@@ -369,7 +494,6 @@ export async function launchFloatingWindow({
         `--app=${srv.url}`,
         `--user-data-dir=${profileDir}`,
         '--window-size=470,740',
-        '--new-window',
       ],
       { detached: true, stdio: 'ignore', windowsHide: false },
     );
@@ -396,6 +520,7 @@ export async function launchFloatingWindow({
   return {
     launched: true,
     mode: 'window',
+    reused: false,
     url: srv.url,
     browser: browser ? path.basename(browser) : 'default-browser',
     alwaysOnTop: settings.floatingAlwaysOnTop,

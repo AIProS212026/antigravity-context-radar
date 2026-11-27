@@ -120,8 +120,8 @@ export function playSystemSound(kind, { dataDir = null, volume = 0.6 } = {}) {
       const psCmd = `(New-Object System.Media.SoundPlayer '${escaped}').PlaySync()`;
       const child = spawn(
         'powershell.exe',
-        ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command', psCmd],
-        { detached: true, stdio: 'ignore', windowsHide: true },
+        ['-NoProfile', '-NonInteractive', '-Command', psCmd],
+        { stdio: 'ignore', windowsHide: true },
       );
       child.unref();
     } else if (platform === 'darwin') {

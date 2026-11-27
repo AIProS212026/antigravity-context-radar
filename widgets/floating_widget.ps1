@@ -15,7 +15,26 @@ if (-not (Test-Path $DataDir)) {
 
 $PidFile = Join-Path $DataDir "floating_widget.pid"
 $PosFile = Join-Path $DataDir "widget_pos.json"
+
+# Enforce single-instance widget per DataDir
+if (Test-Path $PidFile) {
+    try {
+        $oldPid = [int]((Get-Content $PidFile -Raw).Trim())
+        if ($oldPid -gt 0 -and $oldPid -ne $PID) {
+            Stop-Process -Id $oldPid -Force -ErrorAction SilentlyContinue
+        }
+    } catch {}
+}
 [System.IO.File]::WriteAllText($PidFile, [string]$PID)
+
+Add-Type -TypeDefinition @"
+using System;
+using System.Runtime.InteropServices;
+public class UmHudWin32 {
+  [DllImport("user32.dll")]
+  public static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
+}
+"@
 
 [xml]$xaml = @"
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
@@ -31,8 +50,8 @@ $PosFile = Join-Path $DataDir "widget_pos.json"
   <Border x:Name="RootBorder"
           CornerRadius="14"
           BorderThickness="1"
-          Background="#E60F172A"
-          BorderBrush="#5538BDF8"
+          Background="#FF0F172A"
+          BorderBrush="#8838BDF8"
           Padding="10,7"
           Cursor="SizeAll">
     <Border.Effect>
@@ -171,7 +190,20 @@ function Format-Tok([double]$n) {
 
 $script:CurrentMode = "pill"
 $script:LastServerMode = ""
+$script:WantTopmost = $true
 $script:FailCount = 0
+
+function Set-HudTopmost([bool]$pinned) {
+    $script:WantTopmost = $pinned
+    $window.Topmost = $pinned
+    try {
+        $hwnd = (New-Object System.Windows.Interop.WindowInteropHelper($window)).Handle
+        if ($hwnd -ne [IntPtr]::Zero) {
+            if ($pinned) { $flag = [IntPtr](-1) } else { $flag = [IntPtr](-2) }
+            [UmHudWin32]::SetWindowPos($hwnd, $flag, 0, 0, 0, 0, 0x0013) | Out-Null
+        }
+    } catch {}
+}
 
 function Set-ViewMode([string]$mode) {
     $script:CurrentMode = $mode
@@ -191,16 +223,16 @@ function Set-ViewMode([string]$mode) {
 function Apply-WidgetTheme([string]$themeName, [double]$ctxPct, [double]$warnPct, [double]$dangerPct) {
     $isLight = ($themeName -eq "light")
     if ($isLight) {
-        $RootBorder.Background = New-Brush "#F5FFFFFF"
-        $RootBorder.BorderBrush = New-Brush "#440284C7"
+        $RootBorder.Background = New-Brush "#FFFFFFFF"
+        $RootBorder.BorderBrush = New-Brush "#880284C7"
         $fgMain = New-Brush "#0F172A"
         $fgSub = New-Brush "#475569"
         $tileBg = New-Brush "#F1F5F9"
         $btnBg = New-Brush "#E2E8F0"
         $accent = New-Brush "#0284C7"
     } else {
-        $RootBorder.Background = New-Brush "#EA0F172A"
-        $RootBorder.BorderBrush = New-Brush "#5538BDF8"
+        $RootBorder.Background = New-Brush "#FF0F172A"
+        $RootBorder.BorderBrush = New-Brush "#8838BDF8"
         $fgMain = New-Brush "#F8FAFC"
         $fgSub = New-Brush "#94A3B8"
         $tileBg = New-Brush "#1E293B"
@@ -287,6 +319,12 @@ $BtnCollapse.Add_Click({ Set-ViewMode "pill" })
 $BtnClosePill.Add_Click({ $window.Close() })
 $BtnCloseCard.Add_Click({ $window.Close() })
 
+$window.Add_Deactivated({
+    if ($script:WantTopmost) {
+        Set-HudTopmost $true
+    }
+})
+
 $window.Add_Closed({
     try {
         if (Test-Path $PidFile) {
@@ -299,7 +337,7 @@ $window.Add_Closed({
 })
 
 $timer = New-Object System.Windows.Threading.DispatcherTimer
-$timer.Interval = [TimeSpan]::FromSeconds(5)
+$timer.Interval = [TimeSpan]::FromSeconds(2)
 
 $RefreshHud = {
     try {
@@ -309,21 +347,17 @@ $RefreshHud = {
         $s = $hud.settings
         if ($null -ne $s) {
             if ($null -ne $s.floatingAlwaysOnTop) {
-                $window.Topmost = [bool]$s.floatingAlwaysOnTop
+                Set-HudTopmost ([bool]$s.floatingAlwaysOnTop)
             }
             if ($null -ne $s.floatingOpacity) {
                 $op = [double]$s.floatingOpacity
-                if ($op -ge 0.55 -and $op -le 1.0) { $window.Opacity = $op }
+                if ($op -lt 0.35) { $op = 0.35 }
+                if ($op -gt 1.0) { $op = 1.0 }
+                $window.Opacity = $op
             }
             if ($null -ne $s.floatingMode -and $s.floatingMode -ne $script:LastServerMode) {
                 $script:LastServerMode = [string]$s.floatingMode
                 Set-ViewMode ([string]$s.floatingMode)
-            }
-            if ($null -ne $s.autoRefreshSeconds) {
-                $secs = [Math]::Max(3, [int]$s.autoRefreshSeconds)
-                if ([int]$timer.Interval.TotalSeconds -ne $secs) {
-                    $timer.Interval = [TimeSpan]::FromSeconds($secs)
-                }
             }
         }
 
@@ -379,6 +413,7 @@ $RefreshHud = {
 
 $timer.Add_Tick($RefreshHud)
 $window.Add_Loaded({
+    Set-HudTopmost $script:WantTopmost
     & $RefreshHud
     $timer.Start()
 })

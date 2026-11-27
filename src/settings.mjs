@@ -73,7 +73,7 @@ export function normalizeSettings(raw = {}) {
     ? src.floatingScope
     : DEFAULT_SETTINGS.floatingScope;
   const floatingOpacity =
-    Math.round(clamp(src.floatingOpacity, 0.55, 1.0, DEFAULT_SETTINGS.floatingOpacity) * 100) / 100;
+    Math.round(clamp(src.floatingOpacity, 0.35, 1.0, DEFAULT_SETTINGS.floatingOpacity) * 100) / 100;
 
   const vol = clamp(rawSounds.volume, 0, 1, DEFAULT_SETTINGS.sounds.volume);
 

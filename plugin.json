@@ -1,7 +1,7 @@
 {
   "name": "usage-monitor",
   "displayName": "Usage Monitor",
-  "version": "1.4.0",
+  "version": "1.4.1",
   "description": "Monitor Antigravity token speed (tok/s), context window usage, prompt cache hit rate, request counts, and subagents with a dedicated Settings page, Light/Dark themes, task sound alerts, and a frameless floating HUD object.",
   "logo": "assets/logo.svg",
   "suggestedPrompts": [

@@ -45,7 +45,7 @@ public class UmHudWin32 {
         Background="Transparent"
         ShowInTaskbar="False"
         SizeToContent="WidthAndHeight"
-        Topmost="True"
+        Topmost="False"
         ResizeMode="NoResize">
   <Border x:Name="RootBorder"
           CornerRadius="14"
@@ -192,7 +192,8 @@ function Format-Tok([double]$n) {
 
 $script:CurrentMode = "pill"
 $script:LastServerMode = ""
-$script:WantTopmost = $true
+$script:WantTopmost = $false
+$script:LastTopmostApplied = $null
 $script:FailCount = 0
 
 function Set-HudTopmost([bool]$pinned) {
@@ -350,7 +351,11 @@ $RefreshHud = {
         $s = $hud.settings
         if ($null -ne $s) {
             if ($null -ne $s.floatingAlwaysOnTop) {
-                Set-HudTopmost ([bool]$s.floatingAlwaysOnTop)
+                $want = [bool]$s.floatingAlwaysOnTop
+                if ($null -eq $script:LastTopmostApplied -or $script:LastTopmostApplied -ne $want) {
+                    $script:LastTopmostApplied = $want
+                    Set-HudTopmost $want
+                }
             }
             if ($null -ne $s.floatingOpacity) {
                 $op = [double]$s.floatingOpacity
@@ -438,7 +443,6 @@ $RefreshHud = {
 
 $timer.Add_Tick($RefreshHud)
 $window.Add_Loaded({
-    Set-HudTopmost $script:WantTopmost
     & $RefreshHud
     $timer.Start()
 })

@@ -8,7 +8,7 @@ import {
   ListToolsRequestSchema,
   ReadResourceRequestSchema,
 } from '@modelcontextprotocol/sdk/types.js';
-import { closeFloatingWidget, launchFloatingWindow } from './floating.mjs';
+import { closeFloatingWidget, launchFloatingWindow, setWindowAlwaysOnTop } from './floating.mjs';
 import { collectUsageData, formatMarkdownReport } from './metrics.mjs';
 import { syncConvProjectsFromLS } from './projects.mjs';
 import { loadSettings, resolveDataDir, saveSettings } from './settings.mjs';
@@ -35,7 +35,7 @@ function readAppHtml() {
 }
 
 const server = new Server(
-  { name: 'usage-monitor', version: '1.4.0' },
+  { name: 'usage-monitor', version: '1.4.1' },
   { capabilities: { tools: {}, resources: {} } },
 );
 
@@ -221,6 +221,17 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
   if (name === 'save_usage_settings') {
     const patch = args.settings && typeof args.settings === 'object' ? args.settings : args;
     const settings = saveSettings(DATA_DIR, patch);
+    if (
+      patch &&
+      typeof patch === 'object' &&
+      Object.prototype.hasOwnProperty.call(patch, 'floatingAlwaysOnTop')
+    ) {
+      setWindowAlwaysOnTop(settings.floatingAlwaysOnTop, {
+        retry: false,
+        profileDir: path.join(DATA_DIR, 'float-profile'),
+        dataDir: DATA_DIR,
+      });
+    }
     return {
       content: [{ type: 'text', text: 'Saved Usage Monitor settings.' }],
       structuredContent: { settings },

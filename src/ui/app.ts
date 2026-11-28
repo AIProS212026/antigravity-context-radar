@@ -262,7 +262,7 @@ const DEFAULT_SETTINGS: UserSettings = {
 const standaloneCfg: StandaloneConfig | null =
   ((window as unknown as { __UM_STANDALONE__?: StandaloneConfig }).__UM_STANDALONE__) || null;
 
-const app = standaloneCfg ? null : new App({ name: 'Usage Monitor', version: '1.4.0' }, {});
+const app = standaloneCfg ? null : new App({ name: 'Usage Monitor', version: '1.4.1' }, {});
 
 let data: UsagePayload | null = null;
 let settings: UserSettings = structuredClone(DEFAULT_SETTINGS);
@@ -898,7 +898,7 @@ function renderSettingsPage(): string {
             </span>
           </div>
           <div class="setting-row">
-            <label><input type="checkbox" id="set-pin-default" ${settings.floatingAlwaysOnTop ? 'checked' : ''}/> Always on Top</label>
+            <label><input type="checkbox" id="set-pin-default" ${settings.floatingAlwaysOnTop ? 'checked' : ''}/> Always on Top (floating HUD &amp; window only)</label>
           </div>
         </div>
 

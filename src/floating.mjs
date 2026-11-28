@@ -72,11 +72,15 @@ function findBrowserExecutable() {
   return null;
 }
 
-export function setWindowAlwaysOnTop(pinned, { retry = false, profileDir = null } = {}) {
+export function setWindowAlwaysOnTop(
+  pinned,
+  { retry = false, profileDir = null, dataDir = null } = {},
+) {
   if (process.platform !== 'win32') return false;
   const flag = pinned ? '-1' : '-2'; // HWND_TOPMOST = -1, HWND_NOTOPMOST = -2
   const attempts = retry ? 12 : 1;
   const escapedProfile = profileDir ? profileDir.replace(/'/g, "''") : '';
+  const escapedDataDir = dataDir ? dataDir.replace(/'/g, "''") : '';
 
   const psScript = `
 Add-Type -TypeDefinition @"
@@ -91,19 +95,27 @@ public class UmWin32Top {
   [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hWnd);
   [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
   [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
-  public static List<IntPtr> FindTargets(uint[] pids) {
-    var pidSet = new HashSet<uint>(pids ?? new uint[0]);
+  public static List<IntPtr> FindTargets(uint[] browserPids, uint[] hudPids) {
+    var browserSet = new HashSet<uint>(browserPids ?? new uint[0]);
+    var hudSet = new HashSet<uint>(hudPids ?? new uint[0]);
     var list = new List<IntPtr>();
+    if (browserSet.Count == 0 && hudSet.Count == 0) return list;
     EnumWindows((hwnd, lp) => {
       if (!IsWindowVisible(hwnd)) return true;
-      var sb = new StringBuilder(256);
-      GetWindowText(hwnd, sb, sb.Capacity);
-      string title = sb.ToString();
-      if (string.IsNullOrEmpty(title)) return true;
       uint pid = 0;
       GetWindowThreadProcessId(hwnd, out pid);
-      if (title == "Usage Monitor HUD" || pidSet.Contains(pid)) {
-        list.Add(hwnd);
+      if (browserSet.Contains(pid)) {
+        var sb = new StringBuilder(256);
+        GetWindowText(hwnd, sb, sb.Capacity);
+        if (sb.Length > 0) list.Add(hwnd);
+        return true;
+      }
+      if (hudSet.Contains(pid)) {
+        var sb = new StringBuilder(256);
+        GetWindowText(hwnd, sb, sb.Capacity);
+        if (sb.ToString() == "Usage Monitor HUD") {
+          list.Add(hwnd);
+        }
       }
       return true;
     }, IntPtr.Zero);
@@ -112,13 +124,16 @@ public class UmWin32Top {
 }
 "@
 for ($i = 0; $i -lt ${attempts}; $i++) {
-  $pids = @()
+  $browserPids = @()
   if ('${escapedProfile}' -ne '') {
-    $pids = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue |
+    $browserPids = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue |
       Where-Object { ($_.Name -eq 'msedge.exe' -or $_.Name -eq 'chrome.exe') -and $_.CommandLine -like '*${escapedProfile}*' } |
       ForEach-Object { [uint32]$_.ProcessId })
   }
-  $hwnds = [UmWin32Top]::FindTargets([uint32[]]$pids)
+  $hudPids = @(Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" -ErrorAction SilentlyContinue |
+    Where-Object { $_.CommandLine -like '*floating_widget.ps1*' -and ('${escapedDataDir}' -eq '' -or $_.CommandLine -like '*${escapedDataDir}*') } |
+    ForEach-Object { [uint32]$_.ProcessId })
+  $hwnds = [UmWin32Top]::FindTargets([uint32[]]$browserPids, [uint32[]]$hudPids)
   if ($hwnds.Count -gt 0) {
     foreach ($h in $hwnds) {
       [UmWin32Top]::SetWindowPos($h, [IntPtr](${flag}), 0, 0, 0, 0, 0x0013) | Out-Null
@@ -441,6 +456,17 @@ export async function ensureFloatingServer({ dataDir = null, readAppHtml }) {
         const body = await readJsonBody(req);
         const patch = body && typeof body.settings === 'object' ? body.settings : body;
         const settings = saveSettings(dir, patch);
+        if (
+          patch &&
+          typeof patch === 'object' &&
+          Object.prototype.hasOwnProperty.call(patch, 'floatingAlwaysOnTop')
+        ) {
+          setWindowAlwaysOnTop(settings.floatingAlwaysOnTop, {
+            retry: false,
+            profileDir,
+            dataDir: dir,
+          });
+        }
         sendJson(res, 200, { settings });
         return;
       }
@@ -458,7 +484,7 @@ export async function ensureFloatingServer({ dataDir = null, readAppHtml }) {
         const body = await readJsonBody(req);
         const pinned = Boolean(body.alwaysOnTop);
         const settings = saveSettings(dir, { floatingAlwaysOnTop: pinned });
-        const applied = setWindowAlwaysOnTop(pinned, { retry: false, profileDir });
+        const applied = setWindowAlwaysOnTop(pinned, { retry: false, profileDir, dataDir: dir });
         sendJson(res, 200, { ok: true, alwaysOnTop: settings.floatingAlwaysOnTop, applied });
         return;
       }
@@ -611,8 +637,12 @@ export async function launchFloatingWindow({
     activeWindowPort = srv.port;
   }
 
-  if (settings.floatingAlwaysOnTop && process.platform === 'win32') {
-    setWindowAlwaysOnTop(true, { retry: true, profileDir });
+  if (process.platform === 'win32') {
+    setWindowAlwaysOnTop(settings.floatingAlwaysOnTop, {
+      retry: settings.floatingAlwaysOnTop,
+      profileDir,
+      dataDir: dir,
+    });
   }
 
   return {

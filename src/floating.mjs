@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { collectUsageData } from './metrics.mjs';
+import { syncConvProjectsFromLS } from './projects.mjs';
 import { loadSettings, resolveDataDir, saveSettings } from './settings.mjs';
 import { playSystemSound } from './sound_wav.mjs';
 
@@ -258,30 +259,60 @@ function sendJson(res, status, obj) {
   res.end(body);
 }
 
-function buildHudPayload(dataDir) {
+async function buildHudPayload(dataDir) {
   const settings = loadSettings(dataDir);
+  await syncConvProjectsFromLS(dataDir, { throttleMs: 45000, timeoutMs: 3500 });
+  const projectId = settings.floatingScope === 'global' ? 'all' : 'active';
   const data = collectUsageData({
     days: settings.defaultTimeframeDays,
+    projectId,
     dataDir,
   });
   const sel = data.selectedConversation;
-  const useConv = settings.floatingScope === 'conversation' && Boolean(sel);
-  const target = useConv ? sel : data.summary;
+  const projectName = data.selectedProjectName || data.activeProjectName || 'Active Project';
 
+  if (settings.floatingScope === 'conversation' && sel) {
+    return {
+      settings,
+      scope: 'conversation',
+      projectId: data.selectedProjectId,
+      projectName,
+      activeTitle: sel.title,
+      requests: sel.totalRequestsWithSubagents,
+      mainRequests: sel.requests,
+      subagentRuns: sel.subagentCount,
+      subagentRequests: sel.subagentRequests,
+      avgTokensPerSec: sel.avgTokensPerSec,
+      contextTokens: sel.currentContextTokens,
+      contextWindow: sel.currentContextWindow,
+      contextPct: sel.currentContextPct,
+      warmCacheHitRate: sel.warmCacheHitRate,
+      cacheResets: sel.cacheResets,
+      timingHookActive: data.timingHookActive,
+      updatedAt: data.generatedAt,
+    };
+  }
+
+  const isGlobal = settings.floatingScope === 'global';
+  const summary = data.summary;
   return {
     settings,
-    scope: useConv ? 'conversation' : 'global',
-    activeTitle: useConv && sel ? sel.title : `All (${data.totalConversationsScanned})`,
-    requests: useConv && sel ? sel.totalRequestsWithSubagents : data.summary.requests,
-    mainRequests: target.requests,
-    subagentRuns: useConv && sel ? sel.subagentCount : data.summary.subagentRuns,
-    subagentRequests: useConv && sel ? sel.subagentRequests : data.summary.subagentRequests,
-    avgTokensPerSec: target.avgTokensPerSec,
-    contextTokens: useConv && sel ? sel.currentContextTokens : data.summary.peakContextTokens,
-    contextWindow: useConv && sel ? sel.currentContextWindow : data.summary.peakContextWindow,
-    contextPct: useConv && sel ? sel.currentContextPct : data.summary.peakContextPct,
-    warmCacheHitRate: target.warmCacheHitRate,
-    cacheResets: target.cacheResets,
+    scope: isGlobal ? 'global' : 'project',
+    projectId: data.selectedProjectId,
+    projectName: isGlobal ? 'All Projects' : projectName,
+    activeTitle: isGlobal
+      ? `All Projects (${data.totalConversationsScanned})`
+      : `${projectName} (${data.totalConversationsScanned})`,
+    requests: summary.requests,
+    mainRequests: summary.requests,
+    subagentRuns: summary.subagentRuns,
+    subagentRequests: summary.subagentRequests,
+    avgTokensPerSec: summary.avgTokensPerSec,
+    contextTokens: summary.peakContextTokens,
+    contextWindow: summary.peakContextWindow,
+    contextPct: summary.peakContextPct,
+    warmCacheHitRate: summary.warmCacheHitRate,
+    cacheResets: summary.cacheResets,
     timingHookActive: data.timingHookActive,
     updatedAt: data.generatedAt,
   };
@@ -384,19 +415,22 @@ export async function ensureFloatingServer({ dataDir = null, readAppHtml }) {
       }
 
       if (req.method === 'GET' && pathname === '/api/hud') {
-        sendJson(res, 200, buildHudPayload(dir));
+        sendJson(res, 200, await buildHudPayload(dir));
         return;
       }
 
       if (req.method === 'GET' && pathname === '/api/usage') {
         const settings = loadSettings(dir);
+        await syncConvProjectsFromLS(dir, { throttleMs: 45000, timeoutMs: 3500 });
         const daysParam = reqUrl.searchParams.get('days');
         const days =
           daysParam !== null && daysParam !== '' ? Number(daysParam) : settings.defaultTimeframeDays;
         const convId = reqUrl.searchParams.get('conversationId') || null;
+        const projectId = reqUrl.searchParams.get('projectId') || settings.projectScope;
         const data = collectUsageData({
           days: Number.isFinite(days) ? days : settings.defaultTimeframeDays,
           conversationId: convId,
+          projectId,
           dataDir: dir,
         });
         sendJson(res, 200, { ...data, settings });

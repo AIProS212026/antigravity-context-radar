@@ -3257,8 +3257,8 @@ var require_utils = __commonJS({
       }
       return ind;
     }
-    function removeDotSegments(path6) {
-      let input = path6;
+    function removeDotSegments(path7) {
+      let input = path7;
       const output = [];
       let nextSlash = -1;
       let len = 0;
@@ -3332,11 +3332,11 @@ var require_utils = __commonJS({
       }
       return output.join("");
     }
-    function removeDotSegmentsRelative(path6) {
-      if (path6 === "" || path6[0] === "/") {
-        return removeDotSegments(path6);
+    function removeDotSegmentsRelative(path7) {
+      if (path7 === "" || path7[0] === "/") {
+        return removeDotSegments(path7);
       }
-      const segments = path6.split("/");
+      const segments = path7.split("/");
       const last = segments.length - 1;
       const output = [];
       let trailingDirectory = false;
@@ -3699,8 +3699,8 @@ var require_schemes = __commonJS({
       }
       if (wsComponent.resourceName) {
         const queryIndex = wsComponent.resourceName.indexOf("?");
-        const path6 = queryIndex === -1 ? wsComponent.resourceName : wsComponent.resourceName.slice(0, queryIndex);
-        wsComponent.path = path6 && path6 !== "/" ? path6 : void 0;
+        const path7 = queryIndex === -1 ? wsComponent.resourceName : wsComponent.resourceName.slice(0, queryIndex);
+        wsComponent.path = path7 && path7 !== "/" ? path7 : void 0;
         wsComponent.query = queryIndex === -1 ? void 0 : wsComponent.resourceName.slice(queryIndex + 1);
         wsComponent.resourceName = void 0;
       }
@@ -7237,12 +7237,12 @@ var require_dist = __commonJS({
         throw new Error(`Unknown format "${name}"`);
       return f;
     };
-    function addFormats(ajv, list, fs6, exportName) {
+    function addFormats(ajv, list, fs7, exportName) {
       var _a3;
       var _b;
       (_a3 = (_b = ajv.opts.code).formats) !== null && _a3 !== void 0 ? _a3 : _b.formats = (0, codegen_1._)`require("ajv-formats/dist/formats").${exportName}`;
       for (const f of list)
-        ajv.addFormat(f, fs6[f]);
+        ajv.addFormat(f, fs7[f]);
     }
     module2.exports = exports2 = formatsPlugin;
     Object.defineProperty(exports2, "__esModule", { value: true });
@@ -7251,8 +7251,8 @@ var require_dist = __commonJS({
 });
 
 // src/server.mjs
-var import_node_fs5 = __toESM(require("node:fs"), 1);
-var import_node_path5 = __toESM(require("node:path"), 1);
+var import_node_fs6 = __toESM(require("node:fs"), 1);
+var import_node_path6 = __toESM(require("node:path"), 1);
 
 // node_modules/zod/v4/core/util.js
 var util_exports = {};
@@ -7491,10 +7491,10 @@ function mergeDefs(...defs) {
 function cloneDef(schema) {
   return mergeDefs(schema._zod.def);
 }
-function getElementAtPath(obj, path6) {
-  if (!path6)
+function getElementAtPath(obj, path7) {
+  if (!path7)
     return obj;
-  return path6.reduce((acc, key) => acc?.[key], obj);
+  return path7.reduce((acc, key) => acc?.[key], obj);
 }
 function promiseAllObject(promisesObj) {
   const keys = Object.keys(promisesObj);
@@ -7834,11 +7834,11 @@ function explicitlyAborted(x, startIndex = 0) {
   }
   return false;
 }
-function prefixIssues(path6, issues) {
+function prefixIssues(path7, issues) {
   return issues.map((iss) => {
     var _a3;
     (_a3 = iss).path ?? (_a3.path = []);
-    iss.path.unshift(path6);
+    iss.path.unshift(path7);
     return iss;
   });
 }
@@ -8296,16 +8296,16 @@ function flattenError(error2, mapper = (issue2) => issue2.message) {
 }
 function formatError(error2, mapper = (issue2) => issue2.message) {
   const fieldErrors = { _errors: [] };
-  const processError = (error3, path6 = []) => {
+  const processError = (error3, path7 = []) => {
     for (const issue2 of error3.issues) {
       if (issue2.code === "invalid_union" && issue2.errors.length) {
-        issue2.errors.map((issues) => processError({ issues }, [...path6, ...issue2.path]));
+        issue2.errors.map((issues) => processError({ issues }, [...path7, ...issue2.path]));
       } else if (issue2.code === "invalid_key") {
-        processError({ issues: issue2.issues }, [...path6, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path7, ...issue2.path]);
       } else if (issue2.code === "invalid_element") {
-        processError({ issues: issue2.issues }, [...path6, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path7, ...issue2.path]);
       } else {
-        const fullpath = [...path6, ...issue2.path];
+        const fullpath = [...path7, ...issue2.path];
         if (fullpath.length === 0) {
           fieldErrors._errors.push(mapper(issue2));
         } else {
@@ -17044,14 +17044,371 @@ var StdioServerTransport = class {
 // src/floating.mjs
 var import_node_child_process2 = require("node:child_process");
 var import_node_crypto = __toESM(require("node:crypto"), 1);
-var import_node_fs4 = __toESM(require("node:fs"), 1);
+var import_node_fs5 = __toESM(require("node:fs"), 1);
 var import_node_http = __toESM(require("node:http"), 1);
-var import_node_path4 = __toESM(require("node:path"), 1);
+var import_node_path5 = __toESM(require("node:path"), 1);
 
 // src/metrics.mjs
+var import_node_fs3 = __toESM(require("node:fs"), 1);
+var import_node_os3 = __toESM(require("node:os"), 1);
+var import_node_path3 = __toESM(require("node:path"), 1);
+
+// src/projects.mjs
 var import_node_fs = __toESM(require("node:fs"), 1);
 var import_node_os = __toESM(require("node:os"), 1);
 var import_node_path = __toESM(require("node:path"), 1);
+var import_node_url = require("node:url");
+var inMemoryLastSyncByDir = /* @__PURE__ */ new Map();
+function normalizeFsPath(input) {
+  if (!input || typeof input !== "string") return "";
+  let raw = input.trim();
+  if (!raw) return "";
+  if (/^file:\/\//i.test(raw)) {
+    try {
+      raw = (0, import_node_url.fileURLToPath)(raw);
+    } catch {
+      raw = raw.replace(/^file:\/\//i, "");
+      try {
+        raw = decodeURIComponent(raw);
+      } catch {
+      }
+      if (/^\/[a-zA-Z]:/.test(raw)) {
+        raw = raw.slice(1);
+      }
+    }
+  } else {
+    try {
+      raw = import_node_path.default.resolve(raw);
+    } catch {
+    }
+  }
+  let normalized = raw.replace(/\\/g, "/").replace(/\/+$/, "");
+  if (process.platform === "win32" || /^[a-zA-Z]:\//.test(normalized)) {
+    normalized = normalized.toLowerCase();
+  }
+  return normalized;
+}
+function getProjectsDir() {
+  return process.env.ANTIGRAVITY_PROJECTS_DIR || import_node_path.default.join(import_node_os.default.homedir(), ".gemini", "config", "projects");
+}
+function readJsonSafe(filePath, fallback = null) {
+  try {
+    if (!import_node_fs.default.existsSync(filePath)) return fallback;
+    const text = import_node_fs.default.readFileSync(filePath, "utf8");
+    if (!text.trim()) return fallback;
+    return JSON.parse(text);
+  } catch {
+    return fallback;
+  }
+}
+function writeJsonAtomic(filePath, obj) {
+  const dir = import_node_path.default.dirname(filePath);
+  import_node_fs.default.mkdirSync(dir, { recursive: true });
+  const content = JSON.stringify(obj, null, 2) + "\n";
+  const tmpPath = `${filePath}.${process.pid}.${Date.now()}.tmp`;
+  try {
+    import_node_fs.default.writeFileSync(tmpPath, content, "utf8");
+    import_node_fs.default.renameSync(tmpPath, filePath);
+  } catch {
+    try {
+      import_node_fs.default.unlinkSync(tmpPath);
+    } catch {
+    }
+    import_node_fs.default.writeFileSync(filePath, content, "utf8");
+  }
+}
+function loadProjectCatalog() {
+  const dir = getProjectsDir();
+  const byId = /* @__PURE__ */ new Map();
+  const list = [];
+  if (import_node_fs.default.existsSync(dir)) {
+    let entries = [];
+    try {
+      entries = import_node_fs.default.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      entries = [];
+    }
+    for (const ent of entries) {
+      if (!ent.isFile() || !ent.name.endsWith(".json")) continue;
+      const filePath = import_node_path.default.join(dir, ent.name);
+      const obj = readJsonSafe(filePath, null);
+      if (!obj || typeof obj !== "object") continue;
+      const id = typeof obj.id === "string" && obj.id.trim() ? obj.id.trim() : null;
+      if (!id) continue;
+      const name = typeof obj.name === "string" && obj.name.trim() ? obj.name.trim() : id;
+      const rawResources = Array.isArray(obj.projectResources?.resources) ? obj.projectResources.resources : [];
+      const folderPaths = rawResources.map((r) => normalizeFsPath(r?.folderUri || r?.uri || r?.path || "")).filter(Boolean);
+      const isSidecar = Boolean(obj.sidecar);
+      const def = {
+        id,
+        name,
+        folderPaths,
+        folderPath: folderPaths[0] || null,
+        isSidecar
+      };
+      byId.set(id, def);
+      list.push(def);
+    }
+  }
+  if (!byId.has("outside-of-project")) {
+    const fallbackDef = {
+      id: "outside-of-project",
+      name: "Outside of Project",
+      folderPaths: [],
+      folderPath: null,
+      isSidecar: false
+    };
+    byId.set(fallbackDef.id, fallbackDef);
+    list.push(fallbackDef);
+  }
+  return { byId, list };
+}
+function matchPathToProjectId(candidatePath, catalog) {
+  const normCandidate = normalizeFsPath(candidatePath);
+  if (!normCandidate || !catalog?.list?.length) return null;
+  let bestId = null;
+  let bestLen = -1;
+  for (const proj of catalog.list) {
+    if (!Array.isArray(proj.folderPaths) || !proj.folderPaths.length) continue;
+    for (const folder of proj.folderPaths) {
+      if (!folder) continue;
+      if (normCandidate === folder || normCandidate.startsWith(`${folder}/`)) {
+        if (folder.length > bestLen) {
+          bestLen = folder.length;
+          bestId = proj.id;
+        }
+      }
+    }
+  }
+  return bestId;
+}
+function loadActiveContext(dataDir) {
+  if (!dataDir) return null;
+  const ctx = readJsonSafe(import_node_path.default.join(dataDir, "active_context.json"), null);
+  return ctx && typeof ctx === "object" ? ctx : null;
+}
+function loadConvProjectsCache(dataDir) {
+  if (!dataDir) return { lastSyncMs: 0, byConv: {} };
+  const raw = readJsonSafe(import_node_path.default.join(dataDir, "conv_projects.json"), null);
+  if (!raw || typeof raw !== "object") {
+    return { lastSyncMs: 0, byConv: {} };
+  }
+  return {
+    lastSyncMs: typeof raw.lastSyncMs === "number" ? raw.lastSyncMs : 0,
+    byConv: raw.byConv && typeof raw.byConv === "object" ? raw.byConv : {}
+  };
+}
+async function syncConvProjectsFromLS(dataDir, { throttleMs = 45e3, timeoutMs = 3500 } = {}) {
+  const lsAddr = process.env.ANTIGRAVITY_LS_ADDRESS;
+  const csrf = process.env.ANTIGRAVITY_CSRF_TOKEN;
+  if (!lsAddr || !csrf || !dataDir) return false;
+  const now = Date.now();
+  const prevMemSync = inMemoryLastSyncByDir.get(dataDir) || 0;
+  if (prevMemSync > 0 && now - prevMemSync < throttleMs) {
+    return false;
+  }
+  const cache = loadConvProjectsCache(dataDir);
+  if (cache.lastSyncMs > 0 && now - cache.lastSyncMs < throttleMs) {
+    inMemoryLastSyncByDir.set(dataDir, cache.lastSyncMs);
+    return false;
+  }
+  let baseUrl = /^https?:\/\//i.test(lsAddr) ? lsAddr.replace(/\/+$/, "") : `http://${lsAddr}`;
+  baseUrl = baseUrl.replace(/^http:\/\/localhost(?=:|$)/i, "http://127.0.0.1");
+  const endpoint = `${baseUrl}/product.v1.ConversationService/ListConversations`;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const resp = await fetch(endpoint, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "Connect-Protocol-Version": "1",
+        "x-antigravity-csrf-token": csrf
+      },
+      body: "{}",
+      signal: controller.signal
+    });
+    if (!resp.ok) return false;
+    const json = await resp.json();
+    const list = Array.isArray(json?.conversations) ? json.conversations : Array.isArray(json?.items) ? json.items : [];
+    for (const item of list) {
+      const id = item?.id;
+      const projectId = item?.metadata?.projectId;
+      if (!id || !projectId) continue;
+      const prev = cache.byConv[id] || {};
+      const parsedUpdateMs = item?.state?.updateTime ? Date.parse(item.state.updateTime) : NaN;
+      cache.byConv[id] = {
+        ...prev,
+        projectId,
+        title: item?.annotations?.title || prev.title || null,
+        runState: item?.state?.runState || prev.runState || null,
+        updateTimeMs: Number.isFinite(parsedUpdateMs) ? parsedUpdateMs : prev.updateTimeMs || null,
+        source: "ls",
+        updatedAtMs: now
+      };
+    }
+    cache.lastSyncMs = now;
+    inMemoryLastSyncByDir.set(dataDir, now);
+    writeJsonAtomic(import_node_path.default.join(dataDir, "conv_projects.json"), cache);
+    return true;
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+function extractWorkspacePathsFromSteps(steps) {
+  if (!Array.isArray(steps) || !steps.length) return [];
+  const paths = [];
+  const seen = /* @__PURE__ */ new Set();
+  const limit = Math.min(steps.length, 6);
+  const addPath = (raw) => {
+    const trimmed = String(raw || "").trim();
+    if (!trimmed || seen.has(trimmed)) return;
+    seen.add(trimmed);
+    paths.push(trimmed);
+  };
+  for (let i = 0; i < limit; i++) {
+    const step = steps[i];
+    if (step?.type !== "SYSTEM_MESSAGE" && step?.type !== "USER_INPUT") continue;
+    const text = typeof step.content === "string" ? step.content : "";
+    if (!text) continue;
+    const wsBlock = text.match(/Active Workspaces:\s*\r?\n((?:\s*-\s*[^\r\n]+\r?\n?)+)/i);
+    if (wsBlock && wsBlock[1]) {
+      for (const line of wsBlock[1].split(/\r?\n/)) {
+        const item = line.match(/^\s*-\s*(.+?)\s*$/);
+        if (item && item[1] && !/^none$/i.test(item[1])) {
+          addPath(item[1]);
+        }
+      }
+    }
+    const cwdMatch = text.match(/Command Working Directory:\s*([^\r\n]+)/i);
+    if (cwdMatch && cwdMatch[1]) {
+      addPath(cwdMatch[1]);
+    }
+  }
+  return paths;
+}
+
+// src/settings.mjs
+var import_node_fs2 = __toESM(require("node:fs"), 1);
+var import_node_os2 = __toESM(require("node:os"), 1);
+var import_node_path2 = __toESM(require("node:path"), 1);
+var DEFAULT_SETTINGS = {
+  theme: "auto",
+  projectScope: "active",
+  autoFollowProject: true,
+  autoRefreshEnabled: false,
+  autoRefreshSeconds: 5,
+  defaultTimeframeDays: 7,
+  compactMode: false,
+  showSubagentsInConversations: false,
+  contextWarningPct: 70,
+  contextDangerPct: 85,
+  floatingAlwaysOnTop: true,
+  floatingMode: "pill",
+  floatingOpacity: 0.94,
+  floatingScope: "conversation",
+  sounds: {
+    enabled: true,
+    volume: 0.6,
+    onTurnComplete: true,
+    onError: true,
+    onContextThreshold: true,
+    onCacheReset: true,
+    onSubagentComplete: true
+  }
+};
+var VALID_THEMES = /* @__PURE__ */ new Set(["auto", "light", "dark"]);
+var VALID_PROJECT_SCOPES = /* @__PURE__ */ new Set(["active", "all"]);
+var VALID_REFRESH_SECS = /* @__PURE__ */ new Set([3, 5, 10, 30]);
+var VALID_TIMEFRAMES = /* @__PURE__ */ new Set([1, 7, 30, 0]);
+var VALID_FLOATING_MODES = /* @__PURE__ */ new Set(["pill", "card"]);
+var VALID_FLOATING_SCOPES = /* @__PURE__ */ new Set(["conversation", "project", "global"]);
+function resolveDataDir(dataDir = null) {
+  return dataDir || process.env.PLUGIN_DATA || import_node_path2.default.join(import_node_os2.default.homedir(), ".gemini", "antigravity", "plugin_data", "usage-monitor");
+}
+function clamp(n, min, max, fallback) {
+  const num = Number(n);
+  if (!Number.isFinite(num)) return fallback;
+  return Math.min(max, Math.max(min, num));
+}
+function normalizeSettings(raw = {}) {
+  const src = raw && typeof raw === "object" ? raw : {};
+  const rawSounds = src.sounds && typeof src.sounds === "object" ? src.sounds : {};
+  const theme = VALID_THEMES.has(src.theme) ? src.theme : DEFAULT_SETTINGS.theme;
+  const projectScope = VALID_PROJECT_SCOPES.has(src.projectScope) ? src.projectScope : DEFAULT_SETTINGS.projectScope;
+  const autoFollowProject = typeof src.autoFollowProject === "boolean" ? src.autoFollowProject : DEFAULT_SETTINGS.autoFollowProject;
+  const autoRefreshSeconds = VALID_REFRESH_SECS.has(Number(src.autoRefreshSeconds)) ? Number(src.autoRefreshSeconds) : DEFAULT_SETTINGS.autoRefreshSeconds;
+  const defaultTimeframeDays = VALID_TIMEFRAMES.has(Number(src.defaultTimeframeDays)) ? Number(src.defaultTimeframeDays) : DEFAULT_SETTINGS.defaultTimeframeDays;
+  const contextWarningPct = Math.round(
+    clamp(src.contextWarningPct, 10, 95, DEFAULT_SETTINGS.contextWarningPct)
+  );
+  const minDanger = Math.min(100, contextWarningPct + 5);
+  const contextDangerPct = Math.round(
+    clamp(src.contextDangerPct, minDanger, 100, Math.max(minDanger, DEFAULT_SETTINGS.contextDangerPct))
+  );
+  const floatingMode = VALID_FLOATING_MODES.has(src.floatingMode) ? src.floatingMode : DEFAULT_SETTINGS.floatingMode;
+  const floatingScope = VALID_FLOATING_SCOPES.has(src.floatingScope) ? src.floatingScope : DEFAULT_SETTINGS.floatingScope;
+  const floatingOpacity = Math.round(clamp(src.floatingOpacity, 0.35, 1, DEFAULT_SETTINGS.floatingOpacity) * 100) / 100;
+  const vol = clamp(rawSounds.volume, 0, 1, DEFAULT_SETTINGS.sounds.volume);
+  return {
+    theme,
+    projectScope,
+    autoFollowProject,
+    autoRefreshEnabled: typeof src.autoRefreshEnabled === "boolean" ? src.autoRefreshEnabled : DEFAULT_SETTINGS.autoRefreshEnabled,
+    autoRefreshSeconds,
+    defaultTimeframeDays,
+    compactMode: typeof src.compactMode === "boolean" ? src.compactMode : DEFAULT_SETTINGS.compactMode,
+    showSubagentsInConversations: typeof src.showSubagentsInConversations === "boolean" ? src.showSubagentsInConversations : DEFAULT_SETTINGS.showSubagentsInConversations,
+    contextWarningPct,
+    contextDangerPct,
+    floatingAlwaysOnTop: typeof src.floatingAlwaysOnTop === "boolean" ? src.floatingAlwaysOnTop : DEFAULT_SETTINGS.floatingAlwaysOnTop,
+    floatingMode,
+    floatingOpacity,
+    floatingScope,
+    sounds: {
+      enabled: typeof rawSounds.enabled === "boolean" ? rawSounds.enabled : DEFAULT_SETTINGS.sounds.enabled,
+      volume: Math.round(vol * 100) / 100,
+      onTurnComplete: typeof rawSounds.onTurnComplete === "boolean" ? rawSounds.onTurnComplete : DEFAULT_SETTINGS.sounds.onTurnComplete,
+      onError: typeof rawSounds.onError === "boolean" ? rawSounds.onError : DEFAULT_SETTINGS.sounds.onError,
+      onContextThreshold: typeof rawSounds.onContextThreshold === "boolean" ? rawSounds.onContextThreshold : DEFAULT_SETTINGS.sounds.onContextThreshold,
+      onCacheReset: typeof rawSounds.onCacheReset === "boolean" ? rawSounds.onCacheReset : DEFAULT_SETTINGS.sounds.onCacheReset,
+      onSubagentComplete: typeof rawSounds.onSubagentComplete === "boolean" ? rawSounds.onSubagentComplete : DEFAULT_SETTINGS.sounds.onSubagentComplete
+    }
+  };
+}
+function loadSettings(dataDir = null) {
+  const dir = resolveDataDir(dataDir);
+  const file = import_node_path2.default.join(dir, "settings.json");
+  if (!import_node_fs2.default.existsSync(file)) {
+    return normalizeSettings(DEFAULT_SETTINGS);
+  }
+  try {
+    const raw = JSON.parse(import_node_fs2.default.readFileSync(file, "utf8"));
+    return normalizeSettings(raw);
+  } catch {
+    return normalizeSettings(DEFAULT_SETTINGS);
+  }
+}
+function saveSettings(dataDir = null, patch = {}) {
+  const dir = resolveDataDir(dataDir);
+  import_node_fs2.default.mkdirSync(dir, { recursive: true });
+  const current = loadSettings(dir);
+  const p = patch && typeof patch === "object" ? patch : {};
+  const merged = normalizeSettings({
+    ...current,
+    ...p,
+    sounds: {
+      ...current.sounds,
+      ...p.sounds && typeof p.sounds === "object" ? p.sounds : {}
+    }
+  });
+  import_node_fs2.default.writeFileSync(import_node_path2.default.join(dir, "settings.json"), JSON.stringify(merged, null, 2) + "\n", "utf8");
+  return merged;
+}
+
+// src/metrics.mjs
 function getContextWindow(modelName = "") {
   const m = String(modelName).toLowerCase();
   if (!m || m === "unknown") return 1e6;
@@ -17063,31 +17420,73 @@ function getContextWindow(modelName = "") {
 function getBrainAndAnnotationDirs() {
   const envDir = process.env.ANTIGRAVITY_BRAIN_DIR;
   if (envDir) {
-    return envDir.split(import_node_path.default.delimiter).map((s) => s.trim()).filter(Boolean).map((brainDir) => ({
+    return envDir.split(import_node_path3.default.delimiter).map((s) => s.trim()).filter(Boolean).map((brainDir) => ({
       brainDir,
-      annotationsDir: import_node_path.default.join(import_node_path.default.dirname(brainDir), "annotations")
+      annotationsDir: import_node_path3.default.join(import_node_path3.default.dirname(brainDir), "annotations")
     }));
   }
-  const geminiDir = import_node_path.default.join(import_node_os.default.homedir(), ".gemini");
+  const geminiDir = import_node_path3.default.join(import_node_os3.default.homedir(), ".gemini");
   return ["antigravity", "antigravity-cli", "antigravity-ide"].map((prod) => ({
-    brainDir: import_node_path.default.join(geminiDir, prod, "brain"),
-    annotationsDir: import_node_path.default.join(geminiDir, prod, "annotations")
-  })).filter((entry) => import_node_fs.default.existsSync(entry.brainDir));
+    brainDir: import_node_path3.default.join(geminiDir, prod, "brain"),
+    annotationsDir: import_node_path3.default.join(geminiDir, prod, "annotations")
+  })).filter((entry) => import_node_fs3.default.existsSync(entry.brainDir));
+}
+function parseAnnotationContent(content) {
+  const m = content.match(/title:\s*"((?:[^"\\]|\\.)*)"/);
+  const title = m && m[1] ? m[1].replace(/\\"/g, '"').replace(/\\\\/g, "\\").trim() : null;
+  let lastViewedAtMs = null;
+  const viewMatch = content.match(
+    /last_user_view_time:\s*\{\s*seconds:\s*(\d+)(?:\s+nanos:\s*(\d+))?\s*\}/
+  );
+  if (viewMatch && viewMatch[1]) {
+    const sec = Number(viewMatch[1]);
+    const nanos = viewMatch[2] ? Number(viewMatch[2]) : 0;
+    if (Number.isFinite(sec) && sec > 0) {
+      lastViewedAtMs = sec * 1e3 + Math.floor((Number.isFinite(nanos) ? nanos : 0) / 1e6);
+    }
+  }
+  return { title, lastViewedAtMs };
 }
 function readAnnotationInfo(annotationsDirs, convId) {
   for (const dir of annotationsDirs) {
-    const file = import_node_path.default.join(dir, `${convId}.pbtxt`);
-    if (!import_node_fs.default.existsSync(file)) continue;
+    const file = import_node_path3.default.join(dir, `${convId}.pbtxt`);
+    if (!import_node_fs3.default.existsSync(file)) continue;
     try {
-      const content = import_node_fs.default.readFileSync(file, "utf8");
-      const m = content.match(/title:\s*"((?:[^"\\]|\\.)*)"/);
-      const title = m && m[1] ? m[1].replace(/\\"/g, '"').replace(/\\\\/g, "\\").trim() : null;
-      return { exists: true, title };
+      const content = import_node_fs3.default.readFileSync(file, "utf8");
+      const { title, lastViewedAtMs } = parseAnnotationContent(content);
+      return { exists: true, title, lastViewedAtMs };
     } catch {
-      return { exists: true, title: null };
+      return { exists: true, title: null, lastViewedAtMs: null };
     }
   }
-  return { exists: false, title: null };
+  return { exists: false, title: null, lastViewedAtMs: null };
+}
+function scanAllAnnotationsForActiveView(annotationsDirs) {
+  const byConv = /* @__PURE__ */ new Map();
+  for (const dir of annotationsDirs) {
+    if (!import_node_fs3.default.existsSync(dir)) continue;
+    let entries;
+    try {
+      entries = import_node_fs3.default.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    for (const ent of entries) {
+      if (!ent.isFile() || !ent.name.endsWith(".pbtxt")) continue;
+      const convId = ent.name.slice(0, -".pbtxt".length);
+      try {
+        const content = import_node_fs3.default.readFileSync(import_node_path3.default.join(dir, ent.name), "utf8");
+        const { title, lastViewedAtMs } = parseAnnotationContent(content);
+        if (lastViewedAtMs === null) continue;
+        const prev = byConv.get(convId);
+        if (!prev || lastViewedAtMs > prev.lastViewedAtMs) {
+          byConv.set(convId, { convId, title, lastViewedAtMs });
+        }
+      } catch {
+      }
+    }
+  }
+  return Array.from(byConv.values()).sort((a, b) => b.lastViewedAtMs - a.lastViewedAtMs);
 }
 function extractFallbackTitle(steps, convId) {
   for (const step of steps) {
@@ -17128,7 +17527,7 @@ function extractSubagentLinks(allTranscripts) {
   for (const { convId, transcriptPath } of allTranscripts.values()) {
     let raw = "";
     try {
-      raw = import_node_fs.default.readFileSync(transcriptPath, "utf8");
+      raw = import_node_fs3.default.readFileSync(transcriptPath, "utf8");
     } catch {
       continue;
     }
@@ -17200,12 +17599,12 @@ function resolveRootId(convId, subagentLinks) {
 }
 function loadTimingsMap(dataDir) {
   const candidates = [];
-  if (dataDir) candidates.push(import_node_path.default.join(dataDir, "timings.jsonl"));
+  if (dataDir) candidates.push(import_node_path3.default.join(dataDir, "timings.jsonl"));
   if (process.env.PLUGIN_DATA && process.env.PLUGIN_DATA !== dataDir) {
-    candidates.push(import_node_path.default.join(process.env.PLUGIN_DATA, "timings.jsonl"));
+    candidates.push(import_node_path3.default.join(process.env.PLUGIN_DATA, "timings.jsonl"));
   }
-  const fallback = import_node_path.default.join(
-    import_node_os.default.homedir(),
+  const fallback = import_node_path3.default.join(
+    import_node_os3.default.homedir(),
     ".gemini",
     "antigravity",
     "plugin_data",
@@ -17216,10 +17615,10 @@ function loadTimingsMap(dataDir) {
   const byConv = /* @__PURE__ */ new Map();
   let totalEntries = 0;
   for (const file of candidates) {
-    if (!import_node_fs.default.existsSync(file)) continue;
+    if (!import_node_fs3.default.existsSync(file)) continue;
     let text = "";
     try {
-      text = import_node_fs.default.readFileSync(file, "utf8");
+      text = import_node_fs3.default.readFileSync(file, "utf8");
     } catch {
       continue;
     }
@@ -17276,7 +17675,7 @@ function round4(n) {
   return Math.round(n * 1e4) / 1e4;
 }
 function parseTranscriptSteps(filePath) {
-  const raw = import_node_fs.default.readFileSync(filePath, "utf8");
+  const raw = import_node_fs3.default.readFileSync(filePath, "utf8");
   const steps = [];
   for (const line of raw.split(/\r?\n/)) {
     if (!line.trim()) continue;
@@ -17508,6 +17907,9 @@ function analyzeConversation(convId, filePath, mtimeMs, annotationsDirs, timings
     totalOutputTokensWithSubagents: outputTotal,
     updatedAt: new Date(lastTimestampMs).toISOString(),
     updatedAtMs: lastTimestampMs,
+    lastViewedAtMs: annInfo.lastViewedAtMs,
+    projectId: null,
+    projectName: null,
     requests: timeline.length,
     compactionRequests,
     userTurns,
@@ -17533,7 +17935,8 @@ function analyzeConversation(convId, filePath, mtimeMs, annotationsDirs, timings
     transcriptSpeedSampleCount: transcriptSpeedCount,
     _speedSamples: speedSamples,
     _timeline: timeline,
-    _childSubagents: []
+    _childSubagents: [],
+    _workspaceHints: extractWorkspacePathsFromSteps(steps)
   };
 }
 function stripPrivate(c) {
@@ -17541,40 +17944,55 @@ function stripPrivate(c) {
     _speedSamples,
     _timeline,
     _childSubagents,
+    _workspaceHints,
     warmUncachedInputTokens,
     warmCacheReadTokens,
     updatedAtMs,
+    lastViewedAtMs,
     ...rest
   } = c;
   return rest;
 }
+function getProjectName(projectId, catalog) {
+  if (!projectId) return "Outside of Project";
+  const def = catalog.byId.get(projectId);
+  if (def?.name) return def.name;
+  if (projectId === "outside-of-project") return "Outside of Project";
+  return projectId.slice(0, 8);
+}
 function collectUsageData({
   days = 7,
   conversationId = null,
+  projectId = "all",
   dataDir = null,
   maxConversations = 100
 } = {}) {
+  const resolvedDataDir = resolveDataDir(dataDir);
   const roots = getBrainAndAnnotationDirs();
   const annotationsDirs = roots.map((r) => r.annotationsDir);
-  const { byConv: timingsByConv, timingHookActive } = loadTimingsMap(dataDir);
+  const { byConv: timingsByConv, timingHookActive } = loadTimingsMap(resolvedDataDir);
+  const catalog = loadProjectCatalog();
+  const convProjCache = loadConvProjectsCache(resolvedDataDir);
+  const activeCtx = loadActiveContext(resolvedDataDir);
+  const allAnnotationViews = scanAllAnnotationsForActiveView(annotationsDirs);
   const normalizedDays = days === null || days === void 0 || days === "" ? 7 : Number(days);
   const cutoffMs = Number.isFinite(normalizedDays) && normalizedDays > 0 ? Date.now() - normalizedDays * 24 * 60 * 60 * 1e3 : 0;
   const allTranscriptByConv = /* @__PURE__ */ new Map();
   for (const { brainDir } of roots) {
     let entries;
     try {
-      entries = import_node_fs.default.readdirSync(brainDir, { withFileTypes: true });
+      entries = import_node_fs3.default.readdirSync(brainDir, { withFileTypes: true });
     } catch {
       continue;
     }
     for (const ent of entries) {
       if (!ent.isDirectory()) continue;
       const convId = ent.name;
-      const transcriptPath = import_node_path.default.join(brainDir, convId, ".system_generated", "logs", "transcript.jsonl");
-      if (!import_node_fs.default.existsSync(transcriptPath)) continue;
+      const transcriptPath = import_node_path3.default.join(brainDir, convId, ".system_generated", "logs", "transcript.jsonl");
+      if (!import_node_fs3.default.existsSync(transcriptPath)) continue;
       let stat;
       try {
-        stat = import_node_fs.default.statSync(transcriptPath);
+        stat = import_node_fs3.default.statSync(transcriptPath);
       } catch {
         continue;
       }
@@ -17641,8 +18059,181 @@ function collectUsageData({
     conv.totalRequestsWithSubagents = conv.requests + conv.subagentRequests;
     conv.totalOutputTokensWithSubagents = conv.outputTokens + conv.subagentOutputTokens;
   }
-  const mainConvs = parsed.filter((c) => !c.isSubagent);
-  const subConvs = parsed.filter((c) => c.isSubagent);
+  const resolveProjectIdForConv = (convId, convObj = null, visited = /* @__PURE__ */ new Set()) => {
+    if (!convId || visited.has(convId)) return "outside-of-project";
+    visited.add(convId);
+    if (convObj?.isSubagent && convObj.rootConversationId && convObj.rootConversationId !== convId) {
+      const rootObj = convById.get(convObj.rootConversationId) || null;
+      const rootPid = resolveProjectIdForConv(convObj.rootConversationId, rootObj, visited);
+      if (rootPid && rootPid !== "outside-of-project") return rootPid;
+    }
+    const cached2 = convProjCache.byConv?.[convId];
+    if (cached2?.projectId && typeof cached2.projectId === "string") {
+      return cached2.projectId;
+    }
+    if (cached2?.workspacePath) {
+      const matched = matchPathToProjectId(cached2.workspacePath, catalog);
+      if (matched) return matched;
+    }
+    const tBucket = timingsByConv.get(convId);
+    if (tBucket) {
+      const combined = [...tBucket.pre, ...tBucket.stop].sort((a, b) => b.ts_ms - a.ts_ms);
+      for (const ev of combined) {
+        if (ev.projectId && typeof ev.projectId === "string") return ev.projectId;
+        if (ev.workspacePath) {
+          const matched = matchPathToProjectId(ev.workspacePath, catalog);
+          if (matched) return matched;
+        }
+      }
+    }
+    const hints = convObj?._workspaceHints;
+    if (Array.isArray(hints)) {
+      for (const h of hints) {
+        const matched = matchPathToProjectId(h, catalog);
+        if (matched) return matched;
+      }
+    }
+    if (!convObj && allTranscriptByConv.has(convId)) {
+      try {
+        const steps = parseTranscriptSteps(allTranscriptByConv.get(convId).transcriptPath);
+        const stepHints = extractWorkspacePathsFromSteps(steps);
+        for (const h of stepHints) {
+          const matched = matchPathToProjectId(h, catalog);
+          if (matched) return matched;
+        }
+      } catch {
+      }
+    }
+    return "outside-of-project";
+  };
+  for (const conv of parsed) {
+    const pid = resolveProjectIdForConv(conv.id, conv);
+    conv.projectId = pid;
+    conv.projectName = getProjectName(pid, catalog);
+  }
+  const envConvId = process.env.ANTIGRAVITY_CONVERSATION_ID || null;
+  const envProjId = process.env.ANTIGRAVITY_PROJECT_ID || null;
+  const mainAnnotationViews = allAnnotationViews.filter(
+    (v) => !subagentLinks.has(v.convId) && !convById.get(v.convId)?.isSubagent
+  );
+  const latestView = mainAnnotationViews[0] || null;
+  const hookTs = typeof activeCtx?.ts_ms === "number" ? activeCtx.ts_ms : 0;
+  const viewTs = typeof latestView?.lastViewedAtMs === "number" ? latestView.lastViewedAtMs : 0;
+  let activeConversationId = null;
+  let activeProjectId = null;
+  if (hookTs > viewTs && hookTs > 0) {
+    activeConversationId = activeCtx.conversationId || latestView?.convId || envConvId || parsed.find((c) => !c.isSubagent)?.id || null;
+    if (activeCtx.projectId && typeof activeCtx.projectId === "string") {
+      activeProjectId = activeCtx.projectId;
+    } else if (activeCtx.conversationId) {
+      const pid = resolveProjectIdForConv(
+        activeCtx.conversationId,
+        convById.get(activeCtx.conversationId) || null
+      );
+      if (pid && pid !== "outside-of-project") activeProjectId = pid;
+    }
+    if (!activeProjectId) {
+      const paths = [
+        ...Array.isArray(activeCtx.workspacePaths) ? activeCtx.workspacePaths : [],
+        ...activeCtx.cwd ? [activeCtx.cwd] : []
+      ];
+      for (const p of paths) {
+        const matched = matchPathToProjectId(p, catalog);
+        if (matched) {
+          activeProjectId = matched;
+          break;
+        }
+      }
+    }
+  } else if (latestView) {
+    activeConversationId = latestView.convId;
+    const viewedConvObj = convById.get(latestView.convId) || null;
+    activeProjectId = viewedConvObj?.projectId || resolveProjectIdForConv(latestView.convId, null);
+  }
+  if (!activeConversationId) {
+    const firstMain = parsed.find((c) => !c.isSubagent) || parsed[0] || null;
+    activeConversationId = envConvId || firstMain?.id || null;
+  }
+  if (!activeProjectId) {
+    if (envProjId) {
+      activeProjectId = envProjId;
+    } else if (activeConversationId) {
+      const activeConvObj = convById.get(activeConversationId) || null;
+      activeProjectId = activeConvObj?.projectId || resolveProjectIdForConv(activeConversationId, null);
+    } else {
+      activeProjectId = "outside-of-project";
+    }
+  }
+  const activeProjectName = getProjectName(activeProjectId, catalog);
+  const projStatsMap = /* @__PURE__ */ new Map();
+  const ensureProjBucket = (pid) => {
+    let b = projStatsMap.get(pid);
+    if (!b) {
+      const def = catalog.byId.get(pid);
+      b = {
+        id: pid,
+        name: getProjectName(pid, catalog),
+        folderPath: def?.folderPath || null,
+        mainConversations: 0,
+        subagentRuns: 0,
+        requests: 0,
+        outputTokens: 0,
+        _lastActiveMs: 0
+      };
+      projStatsMap.set(pid, b);
+    }
+    return b;
+  };
+  for (const def of catalog.list) {
+    if (!def.isSidecar || def.folderPaths.length > 0) {
+      ensureProjBucket(def.id);
+    }
+  }
+  if (activeProjectId) ensureProjBucket(activeProjectId);
+  for (const conv of parsed) {
+    const bucket = ensureProjBucket(conv.projectId || "outside-of-project");
+    if (conv.isSubagent) bucket.subagentRuns += 1;
+    else bucket.mainConversations += 1;
+    bucket.requests += conv.requests;
+    bucket.outputTokens += conv.outputTokens;
+    if (conv.updatedAtMs > bucket._lastActiveMs) {
+      bucket._lastActiveMs = conv.updatedAtMs;
+    }
+  }
+  const projects = Array.from(projStatsMap.values()).map(({ _lastActiveMs, ...rest }) => ({
+    ...rest,
+    lastActiveAt: _lastActiveMs > 0 ? new Date(_lastActiveMs).toISOString() : null,
+    _lastActiveMs,
+    isActive: rest.id === activeProjectId
+  })).sort((a, b) => {
+    if (a.isActive !== b.isActive) return a.isActive ? -1 : 1;
+    if (a._lastActiveMs !== b._lastActiveMs) return b._lastActiveMs - a._lastActiveMs;
+    return a.name.localeCompare(b.name);
+  }).map(({ _lastActiveMs, ...rest }) => rest);
+  const rawProjFilter = typeof projectId === "string" ? projectId.trim() : "";
+  let effectiveProjectId = null;
+  let projectFilterMode = "all";
+  if (rawProjFilter === "active") {
+    effectiveProjectId = activeProjectId;
+    projectFilterMode = "active";
+  } else if (!rawProjFilter || rawProjFilter === "all") {
+    effectiveProjectId = null;
+    projectFilterMode = "all";
+  } else {
+    projectFilterMode = "specific";
+    if (catalog.byId.has(rawProjFilter) || projStatsMap.has(rawProjFilter)) {
+      effectiveProjectId = rawProjFilter;
+    } else {
+      const lower = rawProjFilter.toLowerCase();
+      const matched = projects.find(
+        (p) => p.id.toLowerCase() === lower || p.name.toLowerCase() === lower
+      );
+      effectiveProjectId = matched ? matched.id : rawProjFilter;
+    }
+  }
+  const scopedParsed = effectiveProjectId ? parsed.filter((c) => c.projectId === effectiveProjectId) : parsed;
+  const mainConvs = scopedParsed.filter((c) => !c.isSubagent);
+  const subConvs = scopedParsed.filter((c) => c.isSubagent);
   let requests = 0;
   let compactionRequests = 0;
   let userTurns = 0;
@@ -17674,7 +18265,7 @@ function collectUsageData({
   let subPeakPct = 0;
   const subSpeedSamples = [];
   const subTypeMap = /* @__PURE__ */ new Map();
-  for (const conv of parsed) {
+  for (const conv of scopedParsed) {
     requests += conv.requests;
     compactionRequests += conv.compactionRequests;
     userTurns += conv.userTurns;
@@ -17808,9 +18399,8 @@ function collectUsageData({
   const subWarmCacheHitRate = subWarmTotal > 0 ? round4(subWarmCacheRead / subWarmTotal) : 0;
   const subShareReq = requests > 0 ? round4(subRequests / requests) : 0;
   const subShareOut = outputTokens > 0 ? round4(subOutput / outputTokens) : 0;
-  const envConvId = process.env.ANTIGRAVITY_CONVERSATION_ID || null;
-  const targetConv = conversationId && parsed.find((c) => c.id === conversationId || c.id.startsWith(conversationId)) || envConvId && parsed.find((c) => c.id === envConvId) || mainConvs[0] || parsed[0] || null;
-  const conversations = parsed.slice(0, maxConversations).map(stripPrivate);
+  const targetConv = conversationId && scopedParsed.find((c) => c.id === conversationId || c.id.startsWith(conversationId)) || activeConversationId && scopedParsed.find((c) => c.id === activeConversationId) || envConvId && scopedParsed.find((c) => c.id === envConvId) || mainConvs[0] || scopedParsed[0] || null;
+  const conversations = scopedParsed.slice(0, maxConversations).map(stripPrivate);
   const subagentRunsList = subConvs.slice(0, maxConversations).map(stripPrivate);
   let selectedConversation = null;
   if (targetConv) {
@@ -17830,7 +18420,15 @@ function collectUsageData({
     generatedAt: (/* @__PURE__ */ new Date()).toISOString(),
     timeframeDays: Number.isFinite(normalizedDays) && normalizedDays > 0 ? normalizedDays : 0,
     timingHookActive,
-    totalConversationsScanned: parsed.length,
+    activeProjectId,
+    activeProjectName,
+    activeConversationId,
+    selectedProjectId: effectiveProjectId || "all",
+    selectedProjectName: effectiveProjectId ? getProjectName(effectiveProjectId, catalog) : "All Projects",
+    projectFilterMode,
+    projects,
+    totalConversationsScanned: scopedParsed.length,
+    totalAllProjectConversations: parsed.length,
     summary: {
       requests,
       compactionRequests,
@@ -17911,6 +18509,9 @@ function formatMarkdownReport(data) {
   const lines = [];
   lines.push(`# Antigravity Usage Monitor (${tfLabel})`);
   lines.push("");
+  lines.push(
+    `- **Project Scope**: ${data.selectedProjectName || "All Projects"}${data.activeProjectName ? ` (Active: ${data.activeProjectName})` : ""}`
+  );
   lines.push(
     `- **Requests**: ${fmtNum(s.requests)} model calls across ${fmtNum(s.mainConversations)} main conversations + ${fmtNum(s.subagentRuns)} subagent runs (${fmtNum(s.userTurns)} user turns, ${fmtNum(s.toolCalls)} tool calls, ${fmtNum(s.compactionRequests)} compactions)`
   );
@@ -17997,121 +18598,10 @@ function formatMarkdownReport(data) {
   return lines.join("\n");
 }
 
-// src/settings.mjs
-var import_node_fs2 = __toESM(require("node:fs"), 1);
-var import_node_os2 = __toESM(require("node:os"), 1);
-var import_node_path2 = __toESM(require("node:path"), 1);
-var DEFAULT_SETTINGS = {
-  theme: "auto",
-  autoRefreshEnabled: false,
-  autoRefreshSeconds: 5,
-  defaultTimeframeDays: 7,
-  compactMode: false,
-  showSubagentsInConversations: false,
-  contextWarningPct: 70,
-  contextDangerPct: 85,
-  floatingAlwaysOnTop: true,
-  floatingMode: "pill",
-  floatingOpacity: 0.94,
-  floatingScope: "conversation",
-  sounds: {
-    enabled: true,
-    volume: 0.6,
-    onTurnComplete: true,
-    onError: true,
-    onContextThreshold: true,
-    onCacheReset: true,
-    onSubagentComplete: true
-  }
-};
-var VALID_THEMES = /* @__PURE__ */ new Set(["auto", "light", "dark"]);
-var VALID_REFRESH_SECS = /* @__PURE__ */ new Set([3, 5, 10, 30]);
-var VALID_TIMEFRAMES = /* @__PURE__ */ new Set([1, 7, 30, 0]);
-var VALID_FLOATING_MODES = /* @__PURE__ */ new Set(["pill", "card"]);
-var VALID_FLOATING_SCOPES = /* @__PURE__ */ new Set(["conversation", "global"]);
-function resolveDataDir(dataDir = null) {
-  return dataDir || process.env.PLUGIN_DATA || import_node_path2.default.join(import_node_os2.default.homedir(), ".gemini", "antigravity", "plugin_data", "usage-monitor");
-}
-function clamp(n, min, max, fallback) {
-  const num = Number(n);
-  if (!Number.isFinite(num)) return fallback;
-  return Math.min(max, Math.max(min, num));
-}
-function normalizeSettings(raw = {}) {
-  const src = raw && typeof raw === "object" ? raw : {};
-  const rawSounds = src.sounds && typeof src.sounds === "object" ? src.sounds : {};
-  const theme = VALID_THEMES.has(src.theme) ? src.theme : DEFAULT_SETTINGS.theme;
-  const autoRefreshSeconds = VALID_REFRESH_SECS.has(Number(src.autoRefreshSeconds)) ? Number(src.autoRefreshSeconds) : DEFAULT_SETTINGS.autoRefreshSeconds;
-  const defaultTimeframeDays = VALID_TIMEFRAMES.has(Number(src.defaultTimeframeDays)) ? Number(src.defaultTimeframeDays) : DEFAULT_SETTINGS.defaultTimeframeDays;
-  const contextWarningPct = Math.round(
-    clamp(src.contextWarningPct, 10, 95, DEFAULT_SETTINGS.contextWarningPct)
-  );
-  const minDanger = Math.min(100, contextWarningPct + 5);
-  const contextDangerPct = Math.round(
-    clamp(src.contextDangerPct, minDanger, 100, Math.max(minDanger, DEFAULT_SETTINGS.contextDangerPct))
-  );
-  const floatingMode = VALID_FLOATING_MODES.has(src.floatingMode) ? src.floatingMode : DEFAULT_SETTINGS.floatingMode;
-  const floatingScope = VALID_FLOATING_SCOPES.has(src.floatingScope) ? src.floatingScope : DEFAULT_SETTINGS.floatingScope;
-  const floatingOpacity = Math.round(clamp(src.floatingOpacity, 0.35, 1, DEFAULT_SETTINGS.floatingOpacity) * 100) / 100;
-  const vol = clamp(rawSounds.volume, 0, 1, DEFAULT_SETTINGS.sounds.volume);
-  return {
-    theme,
-    autoRefreshEnabled: typeof src.autoRefreshEnabled === "boolean" ? src.autoRefreshEnabled : DEFAULT_SETTINGS.autoRefreshEnabled,
-    autoRefreshSeconds,
-    defaultTimeframeDays,
-    compactMode: typeof src.compactMode === "boolean" ? src.compactMode : DEFAULT_SETTINGS.compactMode,
-    showSubagentsInConversations: typeof src.showSubagentsInConversations === "boolean" ? src.showSubagentsInConversations : DEFAULT_SETTINGS.showSubagentsInConversations,
-    contextWarningPct,
-    contextDangerPct,
-    floatingAlwaysOnTop: typeof src.floatingAlwaysOnTop === "boolean" ? src.floatingAlwaysOnTop : DEFAULT_SETTINGS.floatingAlwaysOnTop,
-    floatingMode,
-    floatingOpacity,
-    floatingScope,
-    sounds: {
-      enabled: typeof rawSounds.enabled === "boolean" ? rawSounds.enabled : DEFAULT_SETTINGS.sounds.enabled,
-      volume: Math.round(vol * 100) / 100,
-      onTurnComplete: typeof rawSounds.onTurnComplete === "boolean" ? rawSounds.onTurnComplete : DEFAULT_SETTINGS.sounds.onTurnComplete,
-      onError: typeof rawSounds.onError === "boolean" ? rawSounds.onError : DEFAULT_SETTINGS.sounds.onError,
-      onContextThreshold: typeof rawSounds.onContextThreshold === "boolean" ? rawSounds.onContextThreshold : DEFAULT_SETTINGS.sounds.onContextThreshold,
-      onCacheReset: typeof rawSounds.onCacheReset === "boolean" ? rawSounds.onCacheReset : DEFAULT_SETTINGS.sounds.onCacheReset,
-      onSubagentComplete: typeof rawSounds.onSubagentComplete === "boolean" ? rawSounds.onSubagentComplete : DEFAULT_SETTINGS.sounds.onSubagentComplete
-    }
-  };
-}
-function loadSettings(dataDir = null) {
-  const dir = resolveDataDir(dataDir);
-  const file = import_node_path2.default.join(dir, "settings.json");
-  if (!import_node_fs2.default.existsSync(file)) {
-    return normalizeSettings(DEFAULT_SETTINGS);
-  }
-  try {
-    const raw = JSON.parse(import_node_fs2.default.readFileSync(file, "utf8"));
-    return normalizeSettings(raw);
-  } catch {
-    return normalizeSettings(DEFAULT_SETTINGS);
-  }
-}
-function saveSettings(dataDir = null, patch = {}) {
-  const dir = resolveDataDir(dataDir);
-  import_node_fs2.default.mkdirSync(dir, { recursive: true });
-  const current = loadSettings(dir);
-  const p = patch && typeof patch === "object" ? patch : {};
-  const merged = normalizeSettings({
-    ...current,
-    ...p,
-    sounds: {
-      ...current.sounds,
-      ...p.sounds && typeof p.sounds === "object" ? p.sounds : {}
-    }
-  });
-  import_node_fs2.default.writeFileSync(import_node_path2.default.join(dir, "settings.json"), JSON.stringify(merged, null, 2) + "\n", "utf8");
-  return merged;
-}
-
 // src/sound_wav.mjs
 var import_node_child_process = require("node:child_process");
-var import_node_fs3 = __toESM(require("node:fs"), 1);
-var import_node_path3 = __toESM(require("node:path"), 1);
+var import_node_fs4 = __toESM(require("node:fs"), 1);
+var import_node_path4 = __toESM(require("node:path"), 1);
 var SOUND_KINDS = [
   "turn_complete",
   "error_alert",
@@ -18190,13 +18680,13 @@ function synthesizeWavBuffer(kind, volume = 0.6) {
 function ensureSoundWav(kind, { dataDir = null, volume = 0.6 } = {}) {
   const safeKind = SOUND_KINDS.includes(kind) ? kind : "turn_complete";
   const dir = resolveDataDir(dataDir);
-  const soundsDir = import_node_path3.default.join(dir, "sounds");
-  import_node_fs3.default.mkdirSync(soundsDir, { recursive: true });
+  const soundsDir = import_node_path4.default.join(dir, "sounds");
+  import_node_fs4.default.mkdirSync(soundsDir, { recursive: true });
   const volPct = Math.round(Math.min(1, Math.max(0, Number(volume) || 0)) * 100);
-  const filePath = import_node_path3.default.join(soundsDir, `${safeKind}_v${volPct}.wav`);
-  if (!import_node_fs3.default.existsSync(filePath)) {
+  const filePath = import_node_path4.default.join(soundsDir, `${safeKind}_v${volPct}.wav`);
+  if (!import_node_fs4.default.existsSync(filePath)) {
     const wav = synthesizeWavBuffer(safeKind, volPct / 100);
-    import_node_fs3.default.writeFileSync(filePath, wav);
+    import_node_fs4.default.writeFileSync(filePath, wav);
   }
   return filePath;
 }
@@ -18241,28 +18731,28 @@ function encodePowerShell(script) {
 function findBrowserExecutable() {
   if (process.platform === "win32") {
     const candidates = [
-      import_node_path4.default.join(
+      import_node_path5.default.join(
         process.env["ProgramFiles(x86)"] || "C:\\Program Files (x86)",
         "Microsoft",
         "Edge",
         "Application",
         "msedge.exe"
       ),
-      import_node_path4.default.join(
+      import_node_path5.default.join(
         process.env.ProgramFiles || "C:\\Program Files",
         "Microsoft",
         "Edge",
         "Application",
         "msedge.exe"
       ),
-      import_node_path4.default.join(
+      import_node_path5.default.join(
         process.env.ProgramFiles || "C:\\Program Files",
         "Google",
         "Chrome",
         "Application",
         "chrome.exe"
       ),
-      import_node_path4.default.join(
+      import_node_path5.default.join(
         process.env["ProgramFiles(x86)"] || "C:\\Program Files (x86)",
         "Google",
         "Chrome",
@@ -18271,7 +18761,7 @@ function findBrowserExecutable() {
       )
     ];
     for (const p of candidates) {
-      if (import_node_fs4.default.existsSync(p)) return p;
+      if (import_node_fs5.default.existsSync(p)) return p;
     }
     return null;
   }
@@ -18281,14 +18771,14 @@ function findBrowserExecutable() {
       "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge"
     ];
     for (const p of candidates) {
-      if (import_node_fs4.default.existsSync(p)) return p;
+      if (import_node_fs5.default.existsSync(p)) return p;
     }
     return null;
   }
   for (const bin of ["microsoft-edge", "google-chrome", "chromium", "chromium-browser"]) {
     for (const dir of (process.env.PATH || "").split(":")) {
-      const full = import_node_path4.default.join(dir, bin);
-      if (import_node_fs4.default.existsSync(full)) return full;
+      const full = import_node_path5.default.join(dir, bin);
+      if (import_node_fs5.default.existsSync(full)) return full;
     }
   }
   return null;
@@ -18470,36 +18960,63 @@ function sendJson(res, status, obj) {
   });
   res.end(body);
 }
-function buildHudPayload(dataDir) {
+async function buildHudPayload(dataDir) {
   const settings = loadSettings(dataDir);
+  await syncConvProjectsFromLS(dataDir, { throttleMs: 45e3, timeoutMs: 3500 });
+  const projectId = settings.floatingScope === "global" ? "all" : "active";
   const data = collectUsageData({
     days: settings.defaultTimeframeDays,
+    projectId,
     dataDir
   });
   const sel = data.selectedConversation;
-  const useConv = settings.floatingScope === "conversation" && Boolean(sel);
-  const target = useConv ? sel : data.summary;
+  const projectName = data.selectedProjectName || data.activeProjectName || "Active Project";
+  if (settings.floatingScope === "conversation" && sel) {
+    return {
+      settings,
+      scope: "conversation",
+      projectId: data.selectedProjectId,
+      projectName,
+      activeTitle: sel.title,
+      requests: sel.totalRequestsWithSubagents,
+      mainRequests: sel.requests,
+      subagentRuns: sel.subagentCount,
+      subagentRequests: sel.subagentRequests,
+      avgTokensPerSec: sel.avgTokensPerSec,
+      contextTokens: sel.currentContextTokens,
+      contextWindow: sel.currentContextWindow,
+      contextPct: sel.currentContextPct,
+      warmCacheHitRate: sel.warmCacheHitRate,
+      cacheResets: sel.cacheResets,
+      timingHookActive: data.timingHookActive,
+      updatedAt: data.generatedAt
+    };
+  }
+  const isGlobal = settings.floatingScope === "global";
+  const summary = data.summary;
   return {
     settings,
-    scope: useConv ? "conversation" : "global",
-    activeTitle: useConv && sel ? sel.title : `All (${data.totalConversationsScanned})`,
-    requests: useConv && sel ? sel.totalRequestsWithSubagents : data.summary.requests,
-    mainRequests: target.requests,
-    subagentRuns: useConv && sel ? sel.subagentCount : data.summary.subagentRuns,
-    subagentRequests: useConv && sel ? sel.subagentRequests : data.summary.subagentRequests,
-    avgTokensPerSec: target.avgTokensPerSec,
-    contextTokens: useConv && sel ? sel.currentContextTokens : data.summary.peakContextTokens,
-    contextWindow: useConv && sel ? sel.currentContextWindow : data.summary.peakContextWindow,
-    contextPct: useConv && sel ? sel.currentContextPct : data.summary.peakContextPct,
-    warmCacheHitRate: target.warmCacheHitRate,
-    cacheResets: target.cacheResets,
+    scope: isGlobal ? "global" : "project",
+    projectId: data.selectedProjectId,
+    projectName: isGlobal ? "All Projects" : projectName,
+    activeTitle: isGlobal ? `All Projects (${data.totalConversationsScanned})` : `${projectName} (${data.totalConversationsScanned})`,
+    requests: summary.requests,
+    mainRequests: summary.requests,
+    subagentRuns: summary.subagentRuns,
+    subagentRequests: summary.subagentRequests,
+    avgTokensPerSec: summary.avgTokensPerSec,
+    contextTokens: summary.peakContextTokens,
+    contextWindow: summary.peakContextWindow,
+    contextPct: summary.peakContextPct,
+    warmCacheHitRate: summary.warmCacheHitRate,
+    cacheResets: summary.cacheResets,
     timingHookActive: data.timingHookActive,
     updatedAt: data.generatedAt
   };
 }
 function closeFloatingWidget(dataDir = null) {
   const dir = resolveDataDir(dataDir);
-  const pidFile = import_node_path4.default.join(dir, "floating_widget.pid");
+  const pidFile = import_node_path5.default.join(dir, "floating_widget.pid");
   let closed = false;
   if (activeWidgetProc) {
     try {
@@ -18511,9 +19028,9 @@ function closeFloatingWidget(dataDir = null) {
     }
     activeWidgetProc = null;
   }
-  if (import_node_fs4.default.existsSync(pidFile)) {
+  if (import_node_fs5.default.existsSync(pidFile)) {
     try {
-      const pid = Number(import_node_fs4.default.readFileSync(pidFile, "utf8").trim());
+      const pid = Number(import_node_fs5.default.readFileSync(pidFile, "utf8").trim());
       if (Number.isInteger(pid) && pid > 0) {
         try {
           process.kill(pid);
@@ -18524,7 +19041,7 @@ function closeFloatingWidget(dataDir = null) {
     } catch {
     }
     try {
-      import_node_fs4.default.unlinkSync(pidFile);
+      import_node_fs5.default.unlinkSync(pidFile);
     } catch {
     }
   }
@@ -18549,7 +19066,7 @@ Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" -ErrorAction Silen
 async function ensureFloatingServer({ dataDir = null, readAppHtml: readAppHtml2 }) {
   if (activeFloatingServer) return activeFloatingServer;
   const dir = resolveDataDir(dataDir);
-  const profileDir = import_node_path4.default.join(dir, "float-profile");
+  const profileDir = import_node_path5.default.join(dir, "float-profile");
   const token = import_node_crypto.default.randomBytes(24).toString("hex");
   const srv = import_node_http.default.createServer(async (req, res) => {
     try {
@@ -18579,17 +19096,20 @@ async function ensureFloatingServer({ dataDir = null, readAppHtml: readAppHtml2 
         return;
       }
       if (req.method === "GET" && pathname === "/api/hud") {
-        sendJson(res, 200, buildHudPayload(dir));
+        sendJson(res, 200, await buildHudPayload(dir));
         return;
       }
       if (req.method === "GET" && pathname === "/api/usage") {
         const settings = loadSettings(dir);
+        await syncConvProjectsFromLS(dir, { throttleMs: 45e3, timeoutMs: 3500 });
         const daysParam = reqUrl.searchParams.get("days");
         const days = daysParam !== null && daysParam !== "" ? Number(daysParam) : settings.defaultTimeframeDays;
         const convId = reqUrl.searchParams.get("conversationId") || null;
+        const projectId = reqUrl.searchParams.get("projectId") || settings.projectScope;
         const data = collectUsageData({
           days: Number.isFinite(days) ? days : settings.defaultTimeframeDays,
           conversationId: convId,
+          projectId,
           dataDir: dir
         });
         sendJson(res, 200, { ...data, settings });
@@ -18656,11 +19176,11 @@ async function launchFloatingWindow({
   const dir = resolveDataDir(dataDir);
   const settings = loadSettings(dir);
   const srv = await ensureFloatingServer({ dataDir: dir, readAppHtml: readAppHtml2 });
-  const rootDir = pluginRoot || import_node_path4.default.resolve(__dirname, "..");
-  const widgetScript = import_node_path4.default.join(rootDir, "widgets", "floating_widget.ps1");
-  if (process.platform === "win32" && mode !== "window" && import_node_fs4.default.existsSync(widgetScript)) {
+  const rootDir = pluginRoot || import_node_path5.default.resolve(__dirname, "..");
+  const widgetScript = import_node_path5.default.join(rootDir, "widgets", "floating_widget.ps1");
+  if (process.platform === "win32" && mode !== "window" && import_node_fs5.default.existsSync(widgetScript)) {
     closeFloatingWidget(dir);
-    import_node_fs4.default.mkdirSync(dir, { recursive: true });
+    import_node_fs5.default.mkdirSync(dir, { recursive: true });
     const child = (0, import_node_child_process2.spawn)(
       "powershell.exe",
       [
@@ -18698,7 +19218,7 @@ async function launchFloatingWindow({
       alwaysOnTop: settings.floatingAlwaysOnTop
     };
   }
-  const profileDir = import_node_path4.default.join(dir, "float-profile");
+  const profileDir = import_node_path5.default.join(dir, "float-profile");
   if (activeWindowPort === srv.port && focusExistingBrowserWindow(profileDir, settings.floatingAlwaysOnTop)) {
     return {
       launched: true,
@@ -18714,7 +19234,7 @@ async function launchFloatingWindow({
   }
   const browser = findBrowserExecutable();
   if (browser) {
-    import_node_fs4.default.mkdirSync(profileDir, { recursive: true });
+    import_node_fs5.default.mkdirSync(profileDir, { recursive: true });
     const child = (0, import_node_child_process2.spawn)(
       browser,
       [
@@ -18753,7 +19273,7 @@ async function launchFloatingWindow({
     mode: "window",
     reused: false,
     url: srv.url,
-    browser: browser ? import_node_path4.default.basename(browser) : "default-browser",
+    browser: browser ? import_node_path5.default.basename(browser) : "default-browser",
     alwaysOnTop: settings.floatingAlwaysOnTop
   };
 }
@@ -18769,14 +19289,14 @@ function getDataDirArg(argv) {
   return process.env.PLUGIN_DATA || null;
 }
 var DATA_DIR = resolveDataDir(getDataDirArg(process.argv.slice(2)));
-var PLUGIN_ROOT = import_node_path5.default.resolve(__dirname, "..");
+var PLUGIN_ROOT = import_node_path6.default.resolve(__dirname, "..");
 function readAppHtml() {
   const overridePath = process.env.USAGE_MONITOR_APP_HTML;
-  const htmlPath = overridePath || import_node_path5.default.join(__dirname, "app.html");
-  return import_node_fs5.default.readFileSync(htmlPath, "utf8");
+  const htmlPath = overridePath || import_node_path6.default.join(__dirname, "app.html");
+  return import_node_fs6.default.readFileSync(htmlPath, "utf8");
 }
 var server = new Server(
-  { name: "usage-monitor", version: "1.3.2" },
+  { name: "usage-monitor", version: "1.4.0" },
   { capabilities: { tools: {}, resources: {} } }
 );
 var INPUT_SCHEMA = {
@@ -18789,6 +19309,10 @@ var INPUT_SCHEMA = {
     conversationId: {
       type: "string",
       description: "Optional conversation ID (or prefix) to inspect in detail."
+    },
+    projectId: {
+      type: "string",
+      description: "Project scope: 'active' (follow active project), 'all' (all projects), or a specific project ID/name. Defaults to saved projectScope setting."
     }
   },
   additionalProperties: false
@@ -18961,11 +19485,14 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
     throw new Error(`Unknown tool: ${name}`);
   }
   const settings = loadSettings(DATA_DIR);
+  await syncConvProjectsFromLS(DATA_DIR, { throttleMs: 45e3, timeoutMs: 3500 });
   const days = args.days !== void 0 ? Number(args.days) : settings.defaultTimeframeDays;
   const conversationId = typeof args.conversationId === "string" && args.conversationId.trim() ? args.conversationId.trim() : null;
+  const projectId = typeof args.projectId === "string" && args.projectId.trim() ? args.projectId.trim() : settings.projectScope;
   const data = collectUsageData({
     days: Number.isFinite(days) ? days : settings.defaultTimeframeDays,
     conversationId,
+    projectId,
     dataDir: DATA_DIR
   });
   const payload = { ...data, settings };

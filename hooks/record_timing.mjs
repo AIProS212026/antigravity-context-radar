@@ -1,13 +1,235 @@
 // src/hook_timing.mjs
-import fs3 from "node:fs";
-import path3 from "node:path";
+import fs4 from "node:fs";
+import path4 from "node:path";
 
-// src/settings.mjs
+// src/projects.mjs
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
+var inMemoryLastSyncByDir = /* @__PURE__ */ new Map();
+function normalizeFsPath(input) {
+  if (!input || typeof input !== "string") return "";
+  let raw = input.trim();
+  if (!raw) return "";
+  if (/^file:\/\//i.test(raw)) {
+    try {
+      raw = fileURLToPath(raw);
+    } catch {
+      raw = raw.replace(/^file:\/\//i, "");
+      try {
+        raw = decodeURIComponent(raw);
+      } catch {
+      }
+      if (/^\/[a-zA-Z]:/.test(raw)) {
+        raw = raw.slice(1);
+      }
+    }
+  } else {
+    try {
+      raw = path.resolve(raw);
+    } catch {
+    }
+  }
+  let normalized = raw.replace(/\\/g, "/").replace(/\/+$/, "");
+  if (process.platform === "win32" || /^[a-zA-Z]:\//.test(normalized)) {
+    normalized = normalized.toLowerCase();
+  }
+  return normalized;
+}
+function getProjectsDir() {
+  return process.env.ANTIGRAVITY_PROJECTS_DIR || path.join(os.homedir(), ".gemini", "config", "projects");
+}
+function readJsonSafe(filePath, fallback = null) {
+  try {
+    if (!fs.existsSync(filePath)) return fallback;
+    const text = fs.readFileSync(filePath, "utf8");
+    if (!text.trim()) return fallback;
+    return JSON.parse(text);
+  } catch {
+    return fallback;
+  }
+}
+function writeJsonAtomic(filePath, obj) {
+  const dir = path.dirname(filePath);
+  fs.mkdirSync(dir, { recursive: true });
+  const content = JSON.stringify(obj, null, 2) + "\n";
+  const tmpPath = `${filePath}.${process.pid}.${Date.now()}.tmp`;
+  try {
+    fs.writeFileSync(tmpPath, content, "utf8");
+    fs.renameSync(tmpPath, filePath);
+  } catch {
+    try {
+      fs.unlinkSync(tmpPath);
+    } catch {
+    }
+    fs.writeFileSync(filePath, content, "utf8");
+  }
+}
+function loadProjectCatalog() {
+  const dir = getProjectsDir();
+  const byId = /* @__PURE__ */ new Map();
+  const list = [];
+  if (fs.existsSync(dir)) {
+    let entries = [];
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      entries = [];
+    }
+    for (const ent of entries) {
+      if (!ent.isFile() || !ent.name.endsWith(".json")) continue;
+      const filePath = path.join(dir, ent.name);
+      const obj = readJsonSafe(filePath, null);
+      if (!obj || typeof obj !== "object") continue;
+      const id = typeof obj.id === "string" && obj.id.trim() ? obj.id.trim() : null;
+      if (!id) continue;
+      const name = typeof obj.name === "string" && obj.name.trim() ? obj.name.trim() : id;
+      const rawResources = Array.isArray(obj.projectResources?.resources) ? obj.projectResources.resources : [];
+      const folderPaths = rawResources.map((r) => normalizeFsPath(r?.folderUri || r?.uri || r?.path || "")).filter(Boolean);
+      const isSidecar = Boolean(obj.sidecar);
+      const def = {
+        id,
+        name,
+        folderPaths,
+        folderPath: folderPaths[0] || null,
+        isSidecar
+      };
+      byId.set(id, def);
+      list.push(def);
+    }
+  }
+  if (!byId.has("outside-of-project")) {
+    const fallbackDef = {
+      id: "outside-of-project",
+      name: "Outside of Project",
+      folderPaths: [],
+      folderPath: null,
+      isSidecar: false
+    };
+    byId.set(fallbackDef.id, fallbackDef);
+    list.push(fallbackDef);
+  }
+  return { byId, list };
+}
+function matchPathToProjectId(candidatePath, catalog) {
+  const normCandidate = normalizeFsPath(candidatePath);
+  if (!normCandidate || !catalog?.list?.length) return null;
+  let bestId = null;
+  let bestLen = -1;
+  for (const proj of catalog.list) {
+    if (!Array.isArray(proj.folderPaths) || !proj.folderPaths.length) continue;
+    for (const folder of proj.folderPaths) {
+      if (!folder) continue;
+      if (normCandidate === folder || normCandidate.startsWith(`${folder}/`)) {
+        if (folder.length > bestLen) {
+          bestLen = folder.length;
+          bestId = proj.id;
+        }
+      }
+    }
+  }
+  return bestId;
+}
+function saveActiveContext(dataDir, ctx) {
+  if (!dataDir || !ctx || typeof ctx !== "object") return;
+  try {
+    writeJsonAtomic(path.join(dataDir, "active_context.json"), ctx);
+  } catch {
+  }
+}
+function loadConvProjectsCache(dataDir) {
+  if (!dataDir) return { lastSyncMs: 0, byConv: {} };
+  const raw = readJsonSafe(path.join(dataDir, "conv_projects.json"), null);
+  if (!raw || typeof raw !== "object") {
+    return { lastSyncMs: 0, byConv: {} };
+  }
+  return {
+    lastSyncMs: typeof raw.lastSyncMs === "number" ? raw.lastSyncMs : 0,
+    byConv: raw.byConv && typeof raw.byConv === "object" ? raw.byConv : {}
+  };
+}
+function upsertConvProject(dataDir, convId, entry) {
+  if (!dataDir || !convId || !entry || typeof entry !== "object") return;
+  try {
+    const cache = loadConvProjectsCache(dataDir);
+    const prev = cache.byConv[convId] || {};
+    cache.byConv[convId] = {
+      ...prev,
+      ...entry
+    };
+    writeJsonAtomic(path.join(dataDir, "conv_projects.json"), cache);
+  } catch {
+  }
+}
+async function syncConvProjectsFromLS(dataDir, { throttleMs = 45e3, timeoutMs = 3500 } = {}) {
+  const lsAddr = process.env.ANTIGRAVITY_LS_ADDRESS;
+  const csrf = process.env.ANTIGRAVITY_CSRF_TOKEN;
+  if (!lsAddr || !csrf || !dataDir) return false;
+  const now = Date.now();
+  const prevMemSync = inMemoryLastSyncByDir.get(dataDir) || 0;
+  if (prevMemSync > 0 && now - prevMemSync < throttleMs) {
+    return false;
+  }
+  const cache = loadConvProjectsCache(dataDir);
+  if (cache.lastSyncMs > 0 && now - cache.lastSyncMs < throttleMs) {
+    inMemoryLastSyncByDir.set(dataDir, cache.lastSyncMs);
+    return false;
+  }
+  let baseUrl = /^https?:\/\//i.test(lsAddr) ? lsAddr.replace(/\/+$/, "") : `http://${lsAddr}`;
+  baseUrl = baseUrl.replace(/^http:\/\/localhost(?=:|$)/i, "http://127.0.0.1");
+  const endpoint = `${baseUrl}/product.v1.ConversationService/ListConversations`;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const resp = await fetch(endpoint, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "Connect-Protocol-Version": "1",
+        "x-antigravity-csrf-token": csrf
+      },
+      body: "{}",
+      signal: controller.signal
+    });
+    if (!resp.ok) return false;
+    const json = await resp.json();
+    const list = Array.isArray(json?.conversations) ? json.conversations : Array.isArray(json?.items) ? json.items : [];
+    for (const item of list) {
+      const id = item?.id;
+      const projectId = item?.metadata?.projectId;
+      if (!id || !projectId) continue;
+      const prev = cache.byConv[id] || {};
+      const parsedUpdateMs = item?.state?.updateTime ? Date.parse(item.state.updateTime) : NaN;
+      cache.byConv[id] = {
+        ...prev,
+        projectId,
+        title: item?.annotations?.title || prev.title || null,
+        runState: item?.state?.runState || prev.runState || null,
+        updateTimeMs: Number.isFinite(parsedUpdateMs) ? parsedUpdateMs : prev.updateTimeMs || null,
+        source: "ls",
+        updatedAtMs: now
+      };
+    }
+    cache.lastSyncMs = now;
+    inMemoryLastSyncByDir.set(dataDir, now);
+    writeJsonAtomic(path.join(dataDir, "conv_projects.json"), cache);
+    return true;
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// src/settings.mjs
+import fs2 from "node:fs";
+import os2 from "node:os";
+import path2 from "node:path";
 var DEFAULT_SETTINGS = {
   theme: "auto",
+  projectScope: "active",
+  autoFollowProject: true,
   autoRefreshEnabled: false,
   autoRefreshSeconds: 5,
   defaultTimeframeDays: 7,
@@ -30,12 +252,13 @@ var DEFAULT_SETTINGS = {
   }
 };
 var VALID_THEMES = /* @__PURE__ */ new Set(["auto", "light", "dark"]);
+var VALID_PROJECT_SCOPES = /* @__PURE__ */ new Set(["active", "all"]);
 var VALID_REFRESH_SECS = /* @__PURE__ */ new Set([3, 5, 10, 30]);
 var VALID_TIMEFRAMES = /* @__PURE__ */ new Set([1, 7, 30, 0]);
 var VALID_FLOATING_MODES = /* @__PURE__ */ new Set(["pill", "card"]);
-var VALID_FLOATING_SCOPES = /* @__PURE__ */ new Set(["conversation", "global"]);
+var VALID_FLOATING_SCOPES = /* @__PURE__ */ new Set(["conversation", "project", "global"]);
 function resolveDataDir(dataDir = null) {
-  return dataDir || process.env.PLUGIN_DATA || path.join(os.homedir(), ".gemini", "antigravity", "plugin_data", "usage-monitor");
+  return dataDir || process.env.PLUGIN_DATA || path2.join(os2.homedir(), ".gemini", "antigravity", "plugin_data", "usage-monitor");
 }
 function clamp(n, min, max, fallback) {
   const num = Number(n);
@@ -46,6 +269,8 @@ function normalizeSettings(raw = {}) {
   const src = raw && typeof raw === "object" ? raw : {};
   const rawSounds = src.sounds && typeof src.sounds === "object" ? src.sounds : {};
   const theme = VALID_THEMES.has(src.theme) ? src.theme : DEFAULT_SETTINGS.theme;
+  const projectScope = VALID_PROJECT_SCOPES.has(src.projectScope) ? src.projectScope : DEFAULT_SETTINGS.projectScope;
+  const autoFollowProject = typeof src.autoFollowProject === "boolean" ? src.autoFollowProject : DEFAULT_SETTINGS.autoFollowProject;
   const autoRefreshSeconds = VALID_REFRESH_SECS.has(Number(src.autoRefreshSeconds)) ? Number(src.autoRefreshSeconds) : DEFAULT_SETTINGS.autoRefreshSeconds;
   const defaultTimeframeDays = VALID_TIMEFRAMES.has(Number(src.defaultTimeframeDays)) ? Number(src.defaultTimeframeDays) : DEFAULT_SETTINGS.defaultTimeframeDays;
   const contextWarningPct = Math.round(
@@ -61,6 +286,8 @@ function normalizeSettings(raw = {}) {
   const vol = clamp(rawSounds.volume, 0, 1, DEFAULT_SETTINGS.sounds.volume);
   return {
     theme,
+    projectScope,
+    autoFollowProject,
     autoRefreshEnabled: typeof src.autoRefreshEnabled === "boolean" ? src.autoRefreshEnabled : DEFAULT_SETTINGS.autoRefreshEnabled,
     autoRefreshSeconds,
     defaultTimeframeDays,
@@ -85,12 +312,12 @@ function normalizeSettings(raw = {}) {
 }
 function loadSettings(dataDir = null) {
   const dir = resolveDataDir(dataDir);
-  const file = path.join(dir, "settings.json");
-  if (!fs.existsSync(file)) {
+  const file = path2.join(dir, "settings.json");
+  if (!fs2.existsSync(file)) {
     return normalizeSettings(DEFAULT_SETTINGS);
   }
   try {
-    const raw = JSON.parse(fs.readFileSync(file, "utf8"));
+    const raw = JSON.parse(fs2.readFileSync(file, "utf8"));
     return normalizeSettings(raw);
   } catch {
     return normalizeSettings(DEFAULT_SETTINGS);
@@ -99,8 +326,8 @@ function loadSettings(dataDir = null) {
 
 // src/sound_wav.mjs
 import { spawn } from "node:child_process";
-import fs2 from "node:fs";
-import path2 from "node:path";
+import fs3 from "node:fs";
+import path3 from "node:path";
 var SOUND_KINDS = [
   "turn_complete",
   "error_alert",
@@ -179,13 +406,13 @@ function synthesizeWavBuffer(kind, volume = 0.6) {
 function ensureSoundWav(kind, { dataDir = null, volume = 0.6 } = {}) {
   const safeKind = SOUND_KINDS.includes(kind) ? kind : "turn_complete";
   const dir = resolveDataDir(dataDir);
-  const soundsDir = path2.join(dir, "sounds");
-  fs2.mkdirSync(soundsDir, { recursive: true });
+  const soundsDir = path3.join(dir, "sounds");
+  fs3.mkdirSync(soundsDir, { recursive: true });
   const volPct = Math.round(Math.min(1, Math.max(0, Number(volume) || 0)) * 100);
-  const filePath = path2.join(soundsDir, `${safeKind}_v${volPct}.wav`);
-  if (!fs2.existsSync(filePath)) {
+  const filePath = path3.join(soundsDir, `${safeKind}_v${volPct}.wav`);
+  if (!fs3.existsSync(filePath)) {
     const wav = synthesizeWavBuffer(safeKind, volPct / 100);
-    fs2.writeFileSync(filePath, wav);
+    fs3.writeFileSync(filePath, wav);
   }
   return filePath;
 }
@@ -221,55 +448,102 @@ function playSystemSound(kind, { dataDir = null, volume = 0.6 } = {}) {
 }
 
 // src/hook_timing.mjs
-var eventName = "PreInvocation";
-try {
-  const raw = fs3.readFileSync(0, "utf8");
-  const payload = raw.trim() ? JSON.parse(raw) : {};
-  eventName = payload.hookEventName || eventName;
-  const isStop = eventName === "Stop";
-  const dataDir = resolveDataDir();
-  fs3.mkdirSync(dataDir, { recursive: true });
-  const record = {
-    ts_ms: Date.now(),
-    event: isStop ? "stop" : "pre_invocation",
-    conversationId: payload.conversationId ?? null,
-    invocationNum: payload.invocationNum ?? null,
-    initialNumSteps: payload.initialNumSteps ?? null,
-    executionNum: payload.executionNum ?? null,
-    terminationReason: payload.terminationReason ?? null,
-    modelName: payload.modelName ?? null
-  };
-  fs3.appendFileSync(path3.join(dataDir, "timings.jsonl"), JSON.stringify(record) + "\n", "utf8");
-  if (isStop) {
-    const settings = loadSettings(dataDir);
-    if (settings.sounds.enabled && settings.sounds.volume > 0) {
-      const cooldownFile = path3.join(dataDir, "last_sound.txt");
-      let lastTs = 0;
-      try {
-        lastTs = Number(fs3.readFileSync(cooldownFile, "utf8").trim()) || 0;
-      } catch {
-        lastTs = 0;
-      }
-      const now = Date.now();
-      if (now - lastTs > 1500) {
-        const reason = String(payload.terminationReason || "");
-        let kind = null;
-        if ((reason === "ERROR" || reason === "MAX_TOKEN_BUDGET_EXCEEDED") && settings.sounds.onError) {
-          kind = "error_alert";
-        } else if (reason === "NO_TOOL_CALL" && settings.sounds.onTurnComplete) {
-          kind = "turn_complete";
-        }
-        if (kind) {
-          fs3.writeFileSync(cooldownFile, String(now), "utf8");
-          playSystemSound(kind, { dataDir, volume: settings.sounds.volume });
+function extractWorkspacePaths(payload) {
+  const raw = Array.isArray(payload.workspacePaths) ? payload.workspacePaths : Array.isArray(payload.workspaces) ? payload.workspaces : [];
+  return raw.map((item) => {
+    if (typeof item === "string") return item.trim();
+    if (item && typeof item === "object") {
+      return String(item.path || item.uri || item.folderUri || "").trim();
+    }
+    return "";
+  }).filter(Boolean);
+}
+async function main() {
+  let eventName = "PreInvocation";
+  try {
+    const raw = fs4.readFileSync(0, "utf8");
+    const payload = raw.trim() ? JSON.parse(raw) : {};
+    eventName = payload.hookEventName || eventName;
+    const isStop = eventName === "Stop";
+    const now = Date.now();
+    const dataDir = resolveDataDir();
+    fs4.mkdirSync(dataDir, { recursive: true });
+    const workspacePaths = extractWorkspacePaths(payload);
+    const cwd = typeof payload.cwd === "string" && payload.cwd.trim() ? payload.cwd.trim() : process.cwd();
+    const envProjectId = typeof payload.projectId === "string" && payload.projectId.trim() || typeof process.env.ANTIGRAVITY_PROJECT_ID === "string" && process.env.ANTIGRAVITY_PROJECT_ID.trim() || null;
+    let projectId = envProjectId;
+    if (!projectId) {
+      const catalog = loadProjectCatalog();
+      for (const wp of [...workspacePaths, cwd]) {
+        const matched = matchPathToProjectId(wp, catalog);
+        if (matched) {
+          projectId = matched;
+          break;
         }
       }
     }
+    const primaryWorkspace = workspacePaths[0] || cwd || null;
+    const convId = payload.conversationId ?? null;
+    const record = {
+      ts_ms: now,
+      event: isStop ? "stop" : "pre_invocation",
+      conversationId: convId,
+      invocationNum: payload.invocationNum ?? null,
+      initialNumSteps: payload.initialNumSteps ?? null,
+      executionNum: payload.executionNum ?? null,
+      terminationReason: payload.terminationReason ?? null,
+      modelName: payload.modelName ?? null,
+      projectId,
+      workspacePath: primaryWorkspace
+    };
+    fs4.appendFileSync(path4.join(dataDir, "timings.jsonl"), JSON.stringify(record) + "\n", "utf8");
+    saveActiveContext(dataDir, {
+      conversationId: convId,
+      projectId,
+      workspacePaths,
+      cwd,
+      ts_ms: now
+    });
+    if (convId && projectId) {
+      upsertConvProject(dataDir, convId, {
+        projectId,
+        workspacePath: primaryWorkspace,
+        source: "hook",
+        updatedAtMs: now
+      });
+    }
+    await syncConvProjectsFromLS(dataDir, { throttleMs: 3e4, timeoutMs: 600 });
+    if (isStop) {
+      const settings = loadSettings(dataDir);
+      if (settings.sounds.enabled && settings.sounds.volume > 0) {
+        const cooldownFile = path4.join(dataDir, "last_sound.txt");
+        let lastTs = 0;
+        try {
+          lastTs = Number(fs4.readFileSync(cooldownFile, "utf8").trim()) || 0;
+        } catch {
+          lastTs = 0;
+        }
+        if (now - lastTs > 1500) {
+          const reason = String(payload.terminationReason || "");
+          let kind = null;
+          if ((reason === "ERROR" || reason === "MAX_TOKEN_BUDGET_EXCEEDED") && settings.sounds.onError) {
+            kind = "error_alert";
+          } else if (reason === "NO_TOOL_CALL" && settings.sounds.onTurnComplete) {
+            kind = "turn_complete";
+          }
+          if (kind) {
+            fs4.writeFileSync(cooldownFile, String(now), "utf8");
+            playSystemSound(kind, { dataDir, volume: settings.sounds.volume });
+          }
+        }
+      }
+    }
+  } catch {
   }
-} catch {
+  if (eventName === "Stop") {
+    process.stdout.write('{"decision":"allow"}\n');
+  } else {
+    process.stdout.write("{}\n");
+  }
 }
-if (eventName === "Stop") {
-  process.stdout.write('{"decision":"allow"}\n');
-} else {
-  process.stdout.write("{}\n");
-}
+void main();

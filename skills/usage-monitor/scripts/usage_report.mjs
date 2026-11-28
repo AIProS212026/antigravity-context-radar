@@ -1,7 +1,177 @@
 // src/metrics.mjs
+import fs2 from "node:fs";
+import os3 from "node:os";
+import path3 from "node:path";
+
+// src/projects.mjs
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
+function normalizeFsPath(input) {
+  if (!input || typeof input !== "string") return "";
+  let raw = input.trim();
+  if (!raw) return "";
+  if (/^file:\/\//i.test(raw)) {
+    try {
+      raw = fileURLToPath(raw);
+    } catch {
+      raw = raw.replace(/^file:\/\//i, "");
+      try {
+        raw = decodeURIComponent(raw);
+      } catch {
+      }
+      if (/^\/[a-zA-Z]:/.test(raw)) {
+        raw = raw.slice(1);
+      }
+    }
+  } else {
+    try {
+      raw = path.resolve(raw);
+    } catch {
+    }
+  }
+  let normalized = raw.replace(/\\/g, "/").replace(/\/+$/, "");
+  if (process.platform === "win32" || /^[a-zA-Z]:\//.test(normalized)) {
+    normalized = normalized.toLowerCase();
+  }
+  return normalized;
+}
+function getProjectsDir() {
+  return process.env.ANTIGRAVITY_PROJECTS_DIR || path.join(os.homedir(), ".gemini", "config", "projects");
+}
+function readJsonSafe(filePath, fallback = null) {
+  try {
+    if (!fs.existsSync(filePath)) return fallback;
+    const text = fs.readFileSync(filePath, "utf8");
+    if (!text.trim()) return fallback;
+    return JSON.parse(text);
+  } catch {
+    return fallback;
+  }
+}
+function loadProjectCatalog() {
+  const dir = getProjectsDir();
+  const byId = /* @__PURE__ */ new Map();
+  const list = [];
+  if (fs.existsSync(dir)) {
+    let entries = [];
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      entries = [];
+    }
+    for (const ent of entries) {
+      if (!ent.isFile() || !ent.name.endsWith(".json")) continue;
+      const filePath = path.join(dir, ent.name);
+      const obj = readJsonSafe(filePath, null);
+      if (!obj || typeof obj !== "object") continue;
+      const id = typeof obj.id === "string" && obj.id.trim() ? obj.id.trim() : null;
+      if (!id) continue;
+      const name = typeof obj.name === "string" && obj.name.trim() ? obj.name.trim() : id;
+      const rawResources = Array.isArray(obj.projectResources?.resources) ? obj.projectResources.resources : [];
+      const folderPaths = rawResources.map((r) => normalizeFsPath(r?.folderUri || r?.uri || r?.path || "")).filter(Boolean);
+      const isSidecar = Boolean(obj.sidecar);
+      const def = {
+        id,
+        name,
+        folderPaths,
+        folderPath: folderPaths[0] || null,
+        isSidecar
+      };
+      byId.set(id, def);
+      list.push(def);
+    }
+  }
+  if (!byId.has("outside-of-project")) {
+    const fallbackDef = {
+      id: "outside-of-project",
+      name: "Outside of Project",
+      folderPaths: [],
+      folderPath: null,
+      isSidecar: false
+    };
+    byId.set(fallbackDef.id, fallbackDef);
+    list.push(fallbackDef);
+  }
+  return { byId, list };
+}
+function matchPathToProjectId(candidatePath, catalog) {
+  const normCandidate = normalizeFsPath(candidatePath);
+  if (!normCandidate || !catalog?.list?.length) return null;
+  let bestId = null;
+  let bestLen = -1;
+  for (const proj of catalog.list) {
+    if (!Array.isArray(proj.folderPaths) || !proj.folderPaths.length) continue;
+    for (const folder of proj.folderPaths) {
+      if (!folder) continue;
+      if (normCandidate === folder || normCandidate.startsWith(`${folder}/`)) {
+        if (folder.length > bestLen) {
+          bestLen = folder.length;
+          bestId = proj.id;
+        }
+      }
+    }
+  }
+  return bestId;
+}
+function loadActiveContext(dataDir) {
+  if (!dataDir) return null;
+  const ctx = readJsonSafe(path.join(dataDir, "active_context.json"), null);
+  return ctx && typeof ctx === "object" ? ctx : null;
+}
+function loadConvProjectsCache(dataDir) {
+  if (!dataDir) return { lastSyncMs: 0, byConv: {} };
+  const raw = readJsonSafe(path.join(dataDir, "conv_projects.json"), null);
+  if (!raw || typeof raw !== "object") {
+    return { lastSyncMs: 0, byConv: {} };
+  }
+  return {
+    lastSyncMs: typeof raw.lastSyncMs === "number" ? raw.lastSyncMs : 0,
+    byConv: raw.byConv && typeof raw.byConv === "object" ? raw.byConv : {}
+  };
+}
+function extractWorkspacePathsFromSteps(steps) {
+  if (!Array.isArray(steps) || !steps.length) return [];
+  const paths = [];
+  const seen = /* @__PURE__ */ new Set();
+  const limit = Math.min(steps.length, 6);
+  const addPath = (raw) => {
+    const trimmed = String(raw || "").trim();
+    if (!trimmed || seen.has(trimmed)) return;
+    seen.add(trimmed);
+    paths.push(trimmed);
+  };
+  for (let i = 0; i < limit; i++) {
+    const step = steps[i];
+    if (step?.type !== "SYSTEM_MESSAGE" && step?.type !== "USER_INPUT") continue;
+    const text = typeof step.content === "string" ? step.content : "";
+    if (!text) continue;
+    const wsBlock = text.match(/Active Workspaces:\s*\r?\n((?:\s*-\s*[^\r\n]+\r?\n?)+)/i);
+    if (wsBlock && wsBlock[1]) {
+      for (const line of wsBlock[1].split(/\r?\n/)) {
+        const item = line.match(/^\s*-\s*(.+?)\s*$/);
+        if (item && item[1] && !/^none$/i.test(item[1])) {
+          addPath(item[1]);
+        }
+      }
+    }
+    const cwdMatch = text.match(/Command Working Directory:\s*([^\r\n]+)/i);
+    if (cwdMatch && cwdMatch[1]) {
+      addPath(cwdMatch[1]);
+    }
+  }
+  return paths;
+}
+
+// src/settings.mjs
+import os2 from "node:os";
+import path2 from "node:path";
+function resolveDataDir(dataDir = null) {
+  return dataDir || process.env.PLUGIN_DATA || path2.join(os2.homedir(), ".gemini", "antigravity", "plugin_data", "usage-monitor");
+}
+
+// src/metrics.mjs
 function getContextWindow(modelName = "") {
   const m = String(modelName).toLowerCase();
   if (!m || m === "unknown") return 1e6;
@@ -13,31 +183,73 @@ function getContextWindow(modelName = "") {
 function getBrainAndAnnotationDirs() {
   const envDir = process.env.ANTIGRAVITY_BRAIN_DIR;
   if (envDir) {
-    return envDir.split(path.delimiter).map((s) => s.trim()).filter(Boolean).map((brainDir) => ({
+    return envDir.split(path3.delimiter).map((s) => s.trim()).filter(Boolean).map((brainDir) => ({
       brainDir,
-      annotationsDir: path.join(path.dirname(brainDir), "annotations")
+      annotationsDir: path3.join(path3.dirname(brainDir), "annotations")
     }));
   }
-  const geminiDir = path.join(os.homedir(), ".gemini");
+  const geminiDir = path3.join(os3.homedir(), ".gemini");
   return ["antigravity", "antigravity-cli", "antigravity-ide"].map((prod) => ({
-    brainDir: path.join(geminiDir, prod, "brain"),
-    annotationsDir: path.join(geminiDir, prod, "annotations")
-  })).filter((entry) => fs.existsSync(entry.brainDir));
+    brainDir: path3.join(geminiDir, prod, "brain"),
+    annotationsDir: path3.join(geminiDir, prod, "annotations")
+  })).filter((entry) => fs2.existsSync(entry.brainDir));
+}
+function parseAnnotationContent(content) {
+  const m = content.match(/title:\s*"((?:[^"\\]|\\.)*)"/);
+  const title = m && m[1] ? m[1].replace(/\\"/g, '"').replace(/\\\\/g, "\\").trim() : null;
+  let lastViewedAtMs = null;
+  const viewMatch = content.match(
+    /last_user_view_time:\s*\{\s*seconds:\s*(\d+)(?:\s+nanos:\s*(\d+))?\s*\}/
+  );
+  if (viewMatch && viewMatch[1]) {
+    const sec = Number(viewMatch[1]);
+    const nanos = viewMatch[2] ? Number(viewMatch[2]) : 0;
+    if (Number.isFinite(sec) && sec > 0) {
+      lastViewedAtMs = sec * 1e3 + Math.floor((Number.isFinite(nanos) ? nanos : 0) / 1e6);
+    }
+  }
+  return { title, lastViewedAtMs };
 }
 function readAnnotationInfo(annotationsDirs, convId) {
   for (const dir of annotationsDirs) {
-    const file = path.join(dir, `${convId}.pbtxt`);
-    if (!fs.existsSync(file)) continue;
+    const file = path3.join(dir, `${convId}.pbtxt`);
+    if (!fs2.existsSync(file)) continue;
     try {
-      const content = fs.readFileSync(file, "utf8");
-      const m = content.match(/title:\s*"((?:[^"\\]|\\.)*)"/);
-      const title = m && m[1] ? m[1].replace(/\\"/g, '"').replace(/\\\\/g, "\\").trim() : null;
-      return { exists: true, title };
+      const content = fs2.readFileSync(file, "utf8");
+      const { title, lastViewedAtMs } = parseAnnotationContent(content);
+      return { exists: true, title, lastViewedAtMs };
     } catch {
-      return { exists: true, title: null };
+      return { exists: true, title: null, lastViewedAtMs: null };
     }
   }
-  return { exists: false, title: null };
+  return { exists: false, title: null, lastViewedAtMs: null };
+}
+function scanAllAnnotationsForActiveView(annotationsDirs) {
+  const byConv = /* @__PURE__ */ new Map();
+  for (const dir of annotationsDirs) {
+    if (!fs2.existsSync(dir)) continue;
+    let entries;
+    try {
+      entries = fs2.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    for (const ent of entries) {
+      if (!ent.isFile() || !ent.name.endsWith(".pbtxt")) continue;
+      const convId = ent.name.slice(0, -".pbtxt".length);
+      try {
+        const content = fs2.readFileSync(path3.join(dir, ent.name), "utf8");
+        const { title, lastViewedAtMs } = parseAnnotationContent(content);
+        if (lastViewedAtMs === null) continue;
+        const prev = byConv.get(convId);
+        if (!prev || lastViewedAtMs > prev.lastViewedAtMs) {
+          byConv.set(convId, { convId, title, lastViewedAtMs });
+        }
+      } catch {
+      }
+    }
+  }
+  return Array.from(byConv.values()).sort((a, b) => b.lastViewedAtMs - a.lastViewedAtMs);
 }
 function extractFallbackTitle(steps, convId) {
   for (const step of steps) {
@@ -78,7 +290,7 @@ function extractSubagentLinks(allTranscripts) {
   for (const { convId, transcriptPath } of allTranscripts.values()) {
     let raw = "";
     try {
-      raw = fs.readFileSync(transcriptPath, "utf8");
+      raw = fs2.readFileSync(transcriptPath, "utf8");
     } catch {
       continue;
     }
@@ -150,12 +362,12 @@ function resolveRootId(convId, subagentLinks) {
 }
 function loadTimingsMap(dataDir) {
   const candidates = [];
-  if (dataDir) candidates.push(path.join(dataDir, "timings.jsonl"));
+  if (dataDir) candidates.push(path3.join(dataDir, "timings.jsonl"));
   if (process.env.PLUGIN_DATA && process.env.PLUGIN_DATA !== dataDir) {
-    candidates.push(path.join(process.env.PLUGIN_DATA, "timings.jsonl"));
+    candidates.push(path3.join(process.env.PLUGIN_DATA, "timings.jsonl"));
   }
-  const fallback = path.join(
-    os.homedir(),
+  const fallback = path3.join(
+    os3.homedir(),
     ".gemini",
     "antigravity",
     "plugin_data",
@@ -166,10 +378,10 @@ function loadTimingsMap(dataDir) {
   const byConv = /* @__PURE__ */ new Map();
   let totalEntries = 0;
   for (const file of candidates) {
-    if (!fs.existsSync(file)) continue;
+    if (!fs2.existsSync(file)) continue;
     let text = "";
     try {
-      text = fs.readFileSync(file, "utf8");
+      text = fs2.readFileSync(file, "utf8");
     } catch {
       continue;
     }
@@ -226,7 +438,7 @@ function round4(n) {
   return Math.round(n * 1e4) / 1e4;
 }
 function parseTranscriptSteps(filePath) {
-  const raw = fs.readFileSync(filePath, "utf8");
+  const raw = fs2.readFileSync(filePath, "utf8");
   const steps = [];
   for (const line of raw.split(/\r?\n/)) {
     if (!line.trim()) continue;
@@ -458,6 +670,9 @@ function analyzeConversation(convId, filePath, mtimeMs, annotationsDirs, timings
     totalOutputTokensWithSubagents: outputTotal,
     updatedAt: new Date(lastTimestampMs).toISOString(),
     updatedAtMs: lastTimestampMs,
+    lastViewedAtMs: annInfo.lastViewedAtMs,
+    projectId: null,
+    projectName: null,
     requests: timeline.length,
     compactionRequests,
     userTurns,
@@ -483,7 +698,8 @@ function analyzeConversation(convId, filePath, mtimeMs, annotationsDirs, timings
     transcriptSpeedSampleCount: transcriptSpeedCount,
     _speedSamples: speedSamples,
     _timeline: timeline,
-    _childSubagents: []
+    _childSubagents: [],
+    _workspaceHints: extractWorkspacePathsFromSteps(steps)
   };
 }
 function stripPrivate(c) {
@@ -491,40 +707,55 @@ function stripPrivate(c) {
     _speedSamples,
     _timeline,
     _childSubagents,
+    _workspaceHints,
     warmUncachedInputTokens,
     warmCacheReadTokens,
     updatedAtMs,
+    lastViewedAtMs,
     ...rest
   } = c;
   return rest;
 }
+function getProjectName(projectId, catalog) {
+  if (!projectId) return "Outside of Project";
+  const def = catalog.byId.get(projectId);
+  if (def?.name) return def.name;
+  if (projectId === "outside-of-project") return "Outside of Project";
+  return projectId.slice(0, 8);
+}
 function collectUsageData({
   days = 7,
   conversationId = null,
+  projectId = "all",
   dataDir = null,
   maxConversations = 100
 } = {}) {
+  const resolvedDataDir = resolveDataDir(dataDir);
   const roots = getBrainAndAnnotationDirs();
   const annotationsDirs = roots.map((r) => r.annotationsDir);
-  const { byConv: timingsByConv, timingHookActive } = loadTimingsMap(dataDir);
+  const { byConv: timingsByConv, timingHookActive } = loadTimingsMap(resolvedDataDir);
+  const catalog = loadProjectCatalog();
+  const convProjCache = loadConvProjectsCache(resolvedDataDir);
+  const activeCtx = loadActiveContext(resolvedDataDir);
+  const allAnnotationViews = scanAllAnnotationsForActiveView(annotationsDirs);
   const normalizedDays = days === null || days === void 0 || days === "" ? 7 : Number(days);
   const cutoffMs = Number.isFinite(normalizedDays) && normalizedDays > 0 ? Date.now() - normalizedDays * 24 * 60 * 60 * 1e3 : 0;
   const allTranscriptByConv = /* @__PURE__ */ new Map();
   for (const { brainDir } of roots) {
     let entries;
     try {
-      entries = fs.readdirSync(brainDir, { withFileTypes: true });
+      entries = fs2.readdirSync(brainDir, { withFileTypes: true });
     } catch {
       continue;
     }
     for (const ent of entries) {
       if (!ent.isDirectory()) continue;
       const convId = ent.name;
-      const transcriptPath = path.join(brainDir, convId, ".system_generated", "logs", "transcript.jsonl");
-      if (!fs.existsSync(transcriptPath)) continue;
+      const transcriptPath = path3.join(brainDir, convId, ".system_generated", "logs", "transcript.jsonl");
+      if (!fs2.existsSync(transcriptPath)) continue;
       let stat;
       try {
-        stat = fs.statSync(transcriptPath);
+        stat = fs2.statSync(transcriptPath);
       } catch {
         continue;
       }
@@ -591,8 +822,181 @@ function collectUsageData({
     conv.totalRequestsWithSubagents = conv.requests + conv.subagentRequests;
     conv.totalOutputTokensWithSubagents = conv.outputTokens + conv.subagentOutputTokens;
   }
-  const mainConvs = parsed.filter((c) => !c.isSubagent);
-  const subConvs = parsed.filter((c) => c.isSubagent);
+  const resolveProjectIdForConv = (convId, convObj = null, visited = /* @__PURE__ */ new Set()) => {
+    if (!convId || visited.has(convId)) return "outside-of-project";
+    visited.add(convId);
+    if (convObj?.isSubagent && convObj.rootConversationId && convObj.rootConversationId !== convId) {
+      const rootObj = convById.get(convObj.rootConversationId) || null;
+      const rootPid = resolveProjectIdForConv(convObj.rootConversationId, rootObj, visited);
+      if (rootPid && rootPid !== "outside-of-project") return rootPid;
+    }
+    const cached = convProjCache.byConv?.[convId];
+    if (cached?.projectId && typeof cached.projectId === "string") {
+      return cached.projectId;
+    }
+    if (cached?.workspacePath) {
+      const matched = matchPathToProjectId(cached.workspacePath, catalog);
+      if (matched) return matched;
+    }
+    const tBucket = timingsByConv.get(convId);
+    if (tBucket) {
+      const combined = [...tBucket.pre, ...tBucket.stop].sort((a, b) => b.ts_ms - a.ts_ms);
+      for (const ev of combined) {
+        if (ev.projectId && typeof ev.projectId === "string") return ev.projectId;
+        if (ev.workspacePath) {
+          const matched = matchPathToProjectId(ev.workspacePath, catalog);
+          if (matched) return matched;
+        }
+      }
+    }
+    const hints = convObj?._workspaceHints;
+    if (Array.isArray(hints)) {
+      for (const h of hints) {
+        const matched = matchPathToProjectId(h, catalog);
+        if (matched) return matched;
+      }
+    }
+    if (!convObj && allTranscriptByConv.has(convId)) {
+      try {
+        const steps = parseTranscriptSteps(allTranscriptByConv.get(convId).transcriptPath);
+        const stepHints = extractWorkspacePathsFromSteps(steps);
+        for (const h of stepHints) {
+          const matched = matchPathToProjectId(h, catalog);
+          if (matched) return matched;
+        }
+      } catch {
+      }
+    }
+    return "outside-of-project";
+  };
+  for (const conv of parsed) {
+    const pid = resolveProjectIdForConv(conv.id, conv);
+    conv.projectId = pid;
+    conv.projectName = getProjectName(pid, catalog);
+  }
+  const envConvId = process.env.ANTIGRAVITY_CONVERSATION_ID || null;
+  const envProjId = process.env.ANTIGRAVITY_PROJECT_ID || null;
+  const mainAnnotationViews = allAnnotationViews.filter(
+    (v) => !subagentLinks.has(v.convId) && !convById.get(v.convId)?.isSubagent
+  );
+  const latestView = mainAnnotationViews[0] || null;
+  const hookTs = typeof activeCtx?.ts_ms === "number" ? activeCtx.ts_ms : 0;
+  const viewTs = typeof latestView?.lastViewedAtMs === "number" ? latestView.lastViewedAtMs : 0;
+  let activeConversationId = null;
+  let activeProjectId = null;
+  if (hookTs > viewTs && hookTs > 0) {
+    activeConversationId = activeCtx.conversationId || latestView?.convId || envConvId || parsed.find((c) => !c.isSubagent)?.id || null;
+    if (activeCtx.projectId && typeof activeCtx.projectId === "string") {
+      activeProjectId = activeCtx.projectId;
+    } else if (activeCtx.conversationId) {
+      const pid = resolveProjectIdForConv(
+        activeCtx.conversationId,
+        convById.get(activeCtx.conversationId) || null
+      );
+      if (pid && pid !== "outside-of-project") activeProjectId = pid;
+    }
+    if (!activeProjectId) {
+      const paths = [
+        ...Array.isArray(activeCtx.workspacePaths) ? activeCtx.workspacePaths : [],
+        ...activeCtx.cwd ? [activeCtx.cwd] : []
+      ];
+      for (const p of paths) {
+        const matched = matchPathToProjectId(p, catalog);
+        if (matched) {
+          activeProjectId = matched;
+          break;
+        }
+      }
+    }
+  } else if (latestView) {
+    activeConversationId = latestView.convId;
+    const viewedConvObj = convById.get(latestView.convId) || null;
+    activeProjectId = viewedConvObj?.projectId || resolveProjectIdForConv(latestView.convId, null);
+  }
+  if (!activeConversationId) {
+    const firstMain = parsed.find((c) => !c.isSubagent) || parsed[0] || null;
+    activeConversationId = envConvId || firstMain?.id || null;
+  }
+  if (!activeProjectId) {
+    if (envProjId) {
+      activeProjectId = envProjId;
+    } else if (activeConversationId) {
+      const activeConvObj = convById.get(activeConversationId) || null;
+      activeProjectId = activeConvObj?.projectId || resolveProjectIdForConv(activeConversationId, null);
+    } else {
+      activeProjectId = "outside-of-project";
+    }
+  }
+  const activeProjectName = getProjectName(activeProjectId, catalog);
+  const projStatsMap = /* @__PURE__ */ new Map();
+  const ensureProjBucket = (pid) => {
+    let b = projStatsMap.get(pid);
+    if (!b) {
+      const def = catalog.byId.get(pid);
+      b = {
+        id: pid,
+        name: getProjectName(pid, catalog),
+        folderPath: def?.folderPath || null,
+        mainConversations: 0,
+        subagentRuns: 0,
+        requests: 0,
+        outputTokens: 0,
+        _lastActiveMs: 0
+      };
+      projStatsMap.set(pid, b);
+    }
+    return b;
+  };
+  for (const def of catalog.list) {
+    if (!def.isSidecar || def.folderPaths.length > 0) {
+      ensureProjBucket(def.id);
+    }
+  }
+  if (activeProjectId) ensureProjBucket(activeProjectId);
+  for (const conv of parsed) {
+    const bucket = ensureProjBucket(conv.projectId || "outside-of-project");
+    if (conv.isSubagent) bucket.subagentRuns += 1;
+    else bucket.mainConversations += 1;
+    bucket.requests += conv.requests;
+    bucket.outputTokens += conv.outputTokens;
+    if (conv.updatedAtMs > bucket._lastActiveMs) {
+      bucket._lastActiveMs = conv.updatedAtMs;
+    }
+  }
+  const projects = Array.from(projStatsMap.values()).map(({ _lastActiveMs, ...rest }) => ({
+    ...rest,
+    lastActiveAt: _lastActiveMs > 0 ? new Date(_lastActiveMs).toISOString() : null,
+    _lastActiveMs,
+    isActive: rest.id === activeProjectId
+  })).sort((a, b) => {
+    if (a.isActive !== b.isActive) return a.isActive ? -1 : 1;
+    if (a._lastActiveMs !== b._lastActiveMs) return b._lastActiveMs - a._lastActiveMs;
+    return a.name.localeCompare(b.name);
+  }).map(({ _lastActiveMs, ...rest }) => rest);
+  const rawProjFilter = typeof projectId === "string" ? projectId.trim() : "";
+  let effectiveProjectId = null;
+  let projectFilterMode = "all";
+  if (rawProjFilter === "active") {
+    effectiveProjectId = activeProjectId;
+    projectFilterMode = "active";
+  } else if (!rawProjFilter || rawProjFilter === "all") {
+    effectiveProjectId = null;
+    projectFilterMode = "all";
+  } else {
+    projectFilterMode = "specific";
+    if (catalog.byId.has(rawProjFilter) || projStatsMap.has(rawProjFilter)) {
+      effectiveProjectId = rawProjFilter;
+    } else {
+      const lower = rawProjFilter.toLowerCase();
+      const matched = projects.find(
+        (p) => p.id.toLowerCase() === lower || p.name.toLowerCase() === lower
+      );
+      effectiveProjectId = matched ? matched.id : rawProjFilter;
+    }
+  }
+  const scopedParsed = effectiveProjectId ? parsed.filter((c) => c.projectId === effectiveProjectId) : parsed;
+  const mainConvs = scopedParsed.filter((c) => !c.isSubagent);
+  const subConvs = scopedParsed.filter((c) => c.isSubagent);
   let requests = 0;
   let compactionRequests = 0;
   let userTurns = 0;
@@ -624,7 +1028,7 @@ function collectUsageData({
   let subPeakPct = 0;
   const subSpeedSamples = [];
   const subTypeMap = /* @__PURE__ */ new Map();
-  for (const conv of parsed) {
+  for (const conv of scopedParsed) {
     requests += conv.requests;
     compactionRequests += conv.compactionRequests;
     userTurns += conv.userTurns;
@@ -758,9 +1162,8 @@ function collectUsageData({
   const subWarmCacheHitRate = subWarmTotal > 0 ? round4(subWarmCacheRead / subWarmTotal) : 0;
   const subShareReq = requests > 0 ? round4(subRequests / requests) : 0;
   const subShareOut = outputTokens > 0 ? round4(subOutput / outputTokens) : 0;
-  const envConvId = process.env.ANTIGRAVITY_CONVERSATION_ID || null;
-  const targetConv = conversationId && parsed.find((c) => c.id === conversationId || c.id.startsWith(conversationId)) || envConvId && parsed.find((c) => c.id === envConvId) || mainConvs[0] || parsed[0] || null;
-  const conversations = parsed.slice(0, maxConversations).map(stripPrivate);
+  const targetConv = conversationId && scopedParsed.find((c) => c.id === conversationId || c.id.startsWith(conversationId)) || activeConversationId && scopedParsed.find((c) => c.id === activeConversationId) || envConvId && scopedParsed.find((c) => c.id === envConvId) || mainConvs[0] || scopedParsed[0] || null;
+  const conversations = scopedParsed.slice(0, maxConversations).map(stripPrivate);
   const subagentRunsList = subConvs.slice(0, maxConversations).map(stripPrivate);
   let selectedConversation = null;
   if (targetConv) {
@@ -780,7 +1183,15 @@ function collectUsageData({
     generatedAt: (/* @__PURE__ */ new Date()).toISOString(),
     timeframeDays: Number.isFinite(normalizedDays) && normalizedDays > 0 ? normalizedDays : 0,
     timingHookActive,
-    totalConversationsScanned: parsed.length,
+    activeProjectId,
+    activeProjectName,
+    activeConversationId,
+    selectedProjectId: effectiveProjectId || "all",
+    selectedProjectName: effectiveProjectId ? getProjectName(effectiveProjectId, catalog) : "All Projects",
+    projectFilterMode,
+    projects,
+    totalConversationsScanned: scopedParsed.length,
+    totalAllProjectConversations: parsed.length,
     summary: {
       requests,
       compactionRequests,
@@ -861,6 +1272,9 @@ function formatMarkdownReport(data2) {
   const lines = [];
   lines.push(`# Antigravity Usage Monitor (${tfLabel})`);
   lines.push("");
+  lines.push(
+    `- **Project Scope**: ${data2.selectedProjectName || "All Projects"}${data2.activeProjectName ? ` (Active: ${data2.activeProjectName})` : ""}`
+  );
   lines.push(
     `- **Requests**: ${fmtNum(s.requests)} model calls across ${fmtNum(s.mainConversations)} main conversations + ${fmtNum(s.subagentRuns)} subagent runs (${fmtNum(s.userTurns)} user turns, ${fmtNum(s.toolCalls)} tool calls, ${fmtNum(s.compactionRequests)} compactions)`
   );
@@ -949,7 +1363,7 @@ function formatMarkdownReport(data2) {
 
 // src/cli.mjs
 function parseArgs(argv) {
-  const opts2 = { days: 7, conversationId: null, dataDir: null, json: false };
+  const opts2 = { days: 7, conversationId: null, projectId: "all", dataDir: null, json: false };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--days" && argv[i + 1] !== void 0) {
@@ -958,6 +1372,10 @@ function parseArgs(argv) {
       opts2.days = 0;
     } else if ((a === "--conversation" || a === "-c") && argv[i + 1]) {
       opts2.conversationId = argv[++i];
+    } else if ((a === "--project" || a === "-p") && argv[i + 1]) {
+      opts2.projectId = argv[++i];
+    } else if (a === "--active-project") {
+      opts2.projectId = "active";
     } else if (a === "--data-dir" && argv[i + 1]) {
       opts2.dataDir = argv[++i];
     } else if (a === "--json") {
@@ -970,6 +1388,7 @@ var opts = parseArgs(process.argv.slice(2));
 var data = collectUsageData({
   days: opts.days,
   conversationId: opts.conversationId,
+  projectId: opts.projectId,
   dataDir: opts.dataDir
 });
 if (opts.json) {

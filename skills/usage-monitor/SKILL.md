@@ -29,21 +29,23 @@ historical conversations.
      from the **Settings** tab / header **Float** button.
 
 2. **Side-Pane & Left-Sidebar Dashboard (`open_usage_monitor`)**:
-   - Call `open_usage_monitor` (accepts optional `days` and `conversationId`) to
+   - Call `open_usage_monitor` (accepts optional `days`, `conversationId`, and `projectId` — defaults to saved `projectScope`, `'active'`) to
      render the interactive MCP App dashboard in Antigravity's top-right side
      pane (`+` menu → **Usage Monitor**) or left sidebar (**Usage Monitor**).
+   - Automatically detects and follows the active project (`~/.gemini/config/projects/*.json`, hook context, and `annotations/*.pbtxt` `last_user_view_time`), or lets you switch to any project / **All Projects**.
    - Includes a dedicated **Settings** page (`Overview` | `Subagents` |
      `Conversations` | `Timeline` | `Settings`).
    - After calling `open_usage_monitor`, keep your chat summary concise — avoid
      repeating huge raw tables that the dashboard already shows.
 
 3. **Text / Markdown Summary in Chat (Quick metrics or CLI)**:
-   - Call `get_usage_report` (optional `days`, `conversationId`) when the user
+   - Call `get_usage_report` (optional `days`, `conversationId`, `projectId`) when the user
      wants a concise markdown report directly in chat without opening a UI.
    - If the MCP server is unavailable, run the standalone CLI helper with
      `agy-node`:
      ```powershell
      agy-node ./scripts/usage_report.mjs --days 7
+     agy-node ./scripts/usage_report.mjs --active-project --days 7
      agy-node ./scripts/usage_report.mjs --conversation <conversation-id>
      agy-node ./scripts/usage_report.mjs --days 7 --json
      ```

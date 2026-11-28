@@ -29,6 +29,8 @@ type RequestRecord = {
 type ConversationSummary = {
   id: string;
   title: string;
+  projectId: string | null;
+  projectName: string | null;
   isSubagent: boolean;
   parentConversationId: string | null;
   parentTitle: string | null;
@@ -103,8 +105,22 @@ type SubagentTypeBreakdown = {
   peakTokensPerSec: number | null;
 };
 
+export type ProjectSummary = {
+  id: string;
+  name: string;
+  folderPath: string | null;
+  mainConversations: number;
+  subagentRuns: number;
+  requests: number;
+  outputTokens: number;
+  lastActiveAt: string | null;
+  isActive: boolean;
+};
+
 export type UserSettings = {
   theme: 'auto' | 'light' | 'dark';
+  projectScope: 'active' | 'all';
+  autoFollowProject: boolean;
   autoRefreshEnabled: boolean;
   autoRefreshSeconds: number;
   defaultTimeframeDays: number;
@@ -115,7 +131,7 @@ export type UserSettings = {
   floatingAlwaysOnTop: boolean;
   floatingMode: 'pill' | 'card';
   floatingOpacity: number;
-  floatingScope: 'conversation' | 'global';
+  floatingScope: 'conversation' | 'project' | 'global';
   sounds: {
     enabled: boolean;
     volume: number;
@@ -131,7 +147,15 @@ type UsagePayload = {
   generatedAt: string;
   timeframeDays: number;
   timingHookActive: boolean;
+  activeProjectId: string | null;
+  activeProjectName: string | null;
+  activeConversationId: string | null;
+  selectedProjectId: string;
+  selectedProjectName: string;
+  projectFilterMode: 'active' | 'specific' | 'all';
+  projects: ProjectSummary[];
   totalConversationsScanned: number;
+  totalAllProjectConversations?: number;
   settings?: UserSettings;
   summary: {
     requests: number;
@@ -211,6 +235,8 @@ type StandaloneConfig = {
 
 const DEFAULT_SETTINGS: UserSettings = {
   theme: 'auto',
+  projectScope: 'active',
+  autoFollowProject: true,
   autoRefreshEnabled: false,
   autoRefreshSeconds: 5,
   defaultTimeframeDays: 7,
@@ -236,7 +262,7 @@ const DEFAULT_SETTINGS: UserSettings = {
 const standaloneCfg: StandaloneConfig | null =
   ((window as unknown as { __UM_STANDALONE__?: StandaloneConfig }).__UM_STANDALONE__) || null;
 
-const app = standaloneCfg ? null : new App({ name: 'Usage Monitor', version: '1.3.2' }, {});
+const app = standaloneCfg ? null : new App({ name: 'Usage Monitor', version: '1.4.0' }, {});
 
 let data: UsagePayload | null = null;
 let settings: UserSettings = structuredClone(DEFAULT_SETTINGS);
@@ -247,6 +273,11 @@ let scope: 'global' | 'conversation' = 'global';
 let activeTab: 'overview' | 'subagents' | 'conversations' | 'timeline' | 'settings' = 'overview';
 let selectedDays = 7;
 let selectedConvId: string | null = null;
+let projectFilter: string = 'active';
+let projectFilterInitialized = false;
+let userPinnedConv = false;
+let lastFetchAtMs = 0;
+let lastTrackedProjectId: string | null = null;
 let searchQuery = '';
 let subagentSearchQuery = '';
 let includeSubagentsInConvTab = false;
@@ -371,17 +402,24 @@ function configureAutoRefreshTimer(enabled: boolean) {
     window.clearInterval(autoTimer);
     autoTimer = null;
   }
-  if (autoRefresh) {
-    const ms = Math.max(3, Number(settings.autoRefreshSeconds || 5)) * 1000;
+  const shouldPoll = autoRefresh || settings.autoFollowProject;
+  if (shouldPoll) {
+    const ms = autoRefresh
+      ? Math.max(3, Number(settings.autoRefreshSeconds || 5)) * 1000
+      : 4000;
     autoTimer = window.setInterval(() => {
-      void refreshData(selectedDays, selectedConvId);
+      void refreshData(selectedDays, userPinnedConv ? selectedConvId : null, { silent: true });
     }, ms);
   }
 }
 
-async function apiFetchUsage(days: number, convId: string | null): Promise<UsagePayload | null> {
+async function apiFetchUsage(
+  days: number,
+  convId: string | null,
+  projFilter: string = projectFilter,
+): Promise<UsagePayload | null> {
   if (standaloneCfg) {
-    const qs = new URLSearchParams({ days: String(days) });
+    const qs = new URLSearchParams({ days: String(days), projectId: projFilter });
     if (convId) qs.set('conversationId', convId);
     let resp: Response;
     try {
@@ -401,6 +439,7 @@ async function apiFetchUsage(days: number, convId: string | null): Promise<Usage
     name: 'refresh_usage_data',
     arguments: {
       days,
+      projectId: projFilter,
       ...(convId ? { conversationId: convId } : {}),
     },
   });
@@ -541,9 +580,24 @@ function handlePayloadUpdate(next: UsagePayload) {
     settings = next.settings;
     settingsInitialized = true;
     includeSubagentsInConvTab = settings.showSubagentsInConversations;
+    if (!projectFilterInitialized) {
+      projectFilter =
+        next.projectFilterMode === 'all'
+          ? 'all'
+          : next.projectFilterMode === 'specific'
+            ? next.selectedProjectId
+            : 'active';
+      projectFilterInitialized = true;
+    }
     applyUserTheme();
     configureAutoRefreshTimer(standaloneCfg ? true : settings.autoRefreshEnabled);
   }
+
+  const nextProjKey = next.selectedProjectId || next.activeProjectId || null;
+  if (lastTrackedProjectId && nextProjKey && lastTrackedProjectId !== nextProjKey) {
+    prevSnapshot = null;
+  }
+  lastTrackedProjectId = nextProjKey;
 
   const nextCtxPct = next.selectedConversation?.currentContextPct ?? next.summary.peakContextPct;
 
@@ -577,19 +631,28 @@ function handlePayloadUpdate(next: UsagePayload) {
 
   data = next;
   selectedDays = next.timeframeDays;
-  if (next.selectedConversation) {
-    selectedConvId = next.selectedConversation.id;
-  }
+  selectedConvId = next.selectedConversation ? next.selectedConversation.id : null;
 }
 
-async function refreshData(days = selectedDays, convId = selectedConvId) {
+async function refreshData(
+  days = selectedDays,
+  convId = userPinnedConv ? selectedConvId : null,
+  opts: { silent?: boolean; projFilter?: string } = {},
+) {
   if (inFlight) return;
   inFlight = true;
-  lastError = null;
-  render();
+  lastFetchAtMs = Date.now();
+  const projFilter = opts.projFilter ?? projectFilter;
+  if (!opts.silent) {
+    lastError = null;
+    render();
+  }
   try {
-    const next = await apiFetchUsage(days, convId);
-    if (next) handlePayloadUpdate(next);
+    const next = await apiFetchUsage(days, convId, projFilter);
+    if (next) {
+      lastError = null;
+      handlePayloadUpdate(next);
+    }
   } catch (err) {
     lastError = err instanceof Error ? err.message : String(err);
   } finally {
@@ -599,10 +662,20 @@ async function refreshData(days = selectedDays, convId = selectedConvId) {
 }
 
 function selectConversation(id: string, tab: 'overview' | 'timeline' = 'timeline') {
+  userPinnedConv = true;
   selectedConvId = id;
   scope = 'conversation';
   activeTab = tab;
   void refreshData(selectedDays, id);
+}
+
+function selectProjectFilter(nextFilter: string) {
+  projectFilter = nextFilter;
+  projectFilterInitialized = true;
+  userPinnedConv = false;
+  selectedConvId = null;
+  prevSnapshot = null;
+  void refreshData(selectedDays, null, { projFilter: nextFilter });
 }
 
 function toggleAutoRefresh() {
@@ -809,10 +882,10 @@ function renderSettingsPage(): string {
           <div class="setting-row">
             <span>Widget Scope</span>
             <div class="pill-group">
-              ${(['conversation', 'global'] as const)
+              ${(['conversation', 'project', 'global'] as const)
                 .map(
                   (sc) =>
-                    `<button type="button" data-float-scope="${sc}" class="btn-sm ${settings.floatingScope === sc ? 'active' : ''}">${sc === 'conversation' ? 'Active Conv' : 'Global'}</button>`,
+                    `<button type="button" data-float-scope="${sc}" class="btn-sm ${settings.floatingScope === sc ? 'active' : ''}">${sc === 'conversation' ? 'Active Conv' : sc === 'project' ? 'Active Project' : 'Global'}</button>`,
                 )
                 .join('')}
             </div>
@@ -830,7 +903,21 @@ function renderSettingsPage(): string {
         </div>
 
         <div class="setting-group">
-          <div class="setting-group-title">Polling &amp; Thresholds</div>
+          <div class="setting-group-title">Project Tracking &amp; Polling</div>
+          <div class="setting-row">
+            <span>Default Project Scope</span>
+            <div class="pill-group">
+              ${(['active', 'all'] as const)
+                .map(
+                  (ps) =>
+                    `<button type="button" data-default-project-scope="${ps}" class="btn-sm ${settings.projectScope === ps ? 'active' : ''}">${ps === 'active' ? 'Active Project' : 'All Projects'}</button>`,
+                )
+                .join('')}
+            </div>
+          </div>
+          <div class="setting-row">
+            <label><input type="checkbox" id="set-autofollow" ${settings.autoFollowProject ? 'checked' : ''}/> Auto-follow active project &amp; chat</label>
+          </div>
           <div class="setting-row">
             <span>Default Timeframe</span>
             <select id="set-timeframe" style="min-width:95px;flex:0">
@@ -954,6 +1041,7 @@ function render() {
     return (
       c.title.toLowerCase().includes(q) ||
       c.id.toLowerCase().includes(q) ||
+      (c.projectName || '').toLowerCase().includes(q) ||
       (c.subagentType || '').toLowerCase().includes(q) ||
       c.models.some((m) => m.toLowerCase().includes(q))
     );
@@ -1021,8 +1109,25 @@ function render() {
     ${lastError ? `<div class="badge danger">${esc(lastError)}</div>` : ''}
 
     <div class="scope-bar">
+      <div class="pill-group" role="group" aria-label="Project Scope">
+        <button type="button" data-project-mode="active" class="${projectFilter === 'active' ? 'active' : ''}" title="Automatically follow your active Antigravity project">Active Project${data.activeProjectName ? `: ${esc(data.activeProjectName)}` : ''}</button>
+        <button type="button" data-project-mode="all" class="${projectFilter === 'all' ? 'active' : ''}">All Projects${data.totalAllProjectConversations !== undefined ? ` (${data.totalAllProjectConversations})` : ''}</button>
+      </div>
+      <select id="project-select" aria-label="Select project">
+        <option value="active" ${projectFilter === 'active' ? 'selected' : ''}>[Follow Active] ${esc(data.activeProjectName || 'Active Project')}</option>
+        <option value="all" ${projectFilter === 'all' ? 'selected' : ''}>All Projects (${fmtNum(data.totalAllProjectConversations ?? data.totalConversationsScanned)} conv)</option>
+        ${(data.projects || [])
+          .map(
+            (p) =>
+              `<option value="${esc(p.id)}" ${projectFilter === p.id ? 'selected' : ''}>${p.isActive ? '[Active] ' : ''}${esc(p.name)} (${fmtNum(p.requests)} req)</option>`,
+          )
+          .join('')}
+      </select>
+    </div>
+
+    <div class="scope-bar">
       <div class="pill-group" role="group" aria-label="Scope">
-        <button type="button" data-scope="global" class="${scope === 'global' ? 'active' : ''}">All (${data.totalConversationsScanned})</button>
+        <button type="button" data-scope="global" class="${scope === 'global' ? 'active' : ''}">${projectFilter === 'all' ? `All (${data.totalConversationsScanned})` : `Project (${data.totalConversationsScanned})`}</button>
         <button type="button" data-scope="conversation" class="${scope === 'conversation' ? 'active' : ''}" ${!sel ? 'disabled' : ''}>Conversation</button>
       </div>
       <select id="conv-select" aria-label="Select conversation">
@@ -1033,7 +1138,24 @@ function render() {
           )
           .join('')}
       </select>
+      ${
+        userPinnedConv
+          ? `<button type="button" id="btn-follow-active" class="btn-outline btn-sm active" title="Resume following the active conversation">Follow Active</button>`
+          : ''
+      }
     </div>
+
+    ${
+      data.conversations.length === 0
+        ? `<div class="panel" style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px">
+            <span>No conversations recorded in <strong>${esc(data.selectedProjectName)}</strong> within the ${selectedDays > 0 ? `last ${selectedDays}d` : 'selected'} window.</span>
+            <div class="controls">
+              ${selectedDays !== 0 ? `<button type="button" id="btn-empty-alltime" class="btn-outline btn-sm">Show All Time</button>` : ''}
+              ${projectFilter !== 'all' ? `<button type="button" id="btn-empty-allproj" class="btn-outline btn-sm">Switch to All Projects</button>` : ''}
+            </div>
+          </div>`
+        : ''
+    }
 
     ${
       scope === 'conversation' && sel?.isSubagent && sel.parentConversationId
@@ -1327,6 +1449,7 @@ function render() {
                     <td>
                       <div>
                         ${esc(c.title)}
+                        ${projectFilter === 'all' && c.projectName ? `<span class="badge accent">${esc(c.projectName)}</span>` : ''}
                         ${c.isSubagent ? `<span class="badge ok">SUBAGENT: ${esc(c.subagentType || 'subagent')}</span>` : ''}
                         ${!c.isSubagent && c.subagentCount > 0 ? `<span class="badge">+${c.subagentCount} sub (+${fmtNum(c.subagentRequests)} req)</span>` : ''}
                       </div>
@@ -1414,8 +1537,35 @@ function render() {
     btn.addEventListener('click', () => {
       const d = Number(btn.dataset.days || 7);
       selectedDays = d;
-      void refreshData(d, selectedConvId);
+      void refreshData(d, userPinnedConv ? selectedConvId : null);
     });
+  });
+
+  root.querySelectorAll<HTMLButtonElement>('button[data-project-mode]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const mode = btn.dataset.projectMode === 'all' ? 'all' : 'active';
+      selectProjectFilter(mode);
+    });
+  });
+
+  document.getElementById('project-select')?.addEventListener('change', (ev) => {
+    const val = (ev.target as HTMLSelectElement).value || 'active';
+    selectProjectFilter(val);
+  });
+
+  document.getElementById('btn-follow-active')?.addEventListener('click', () => {
+    userPinnedConv = false;
+    selectedConvId = null;
+    void refreshData(selectedDays, null);
+  });
+
+  document.getElementById('btn-empty-alltime')?.addEventListener('click', () => {
+    selectedDays = 0;
+    void refreshData(0, null);
+  });
+
+  document.getElementById('btn-empty-allproj')?.addEventListener('click', () => {
+    selectProjectFilter('all');
   });
 
   root.querySelectorAll<HTMLButtonElement>('button[data-scope]').forEach((btn) => {
@@ -1442,7 +1592,7 @@ function render() {
   });
 
   document.getElementById('btn-refresh')?.addEventListener('click', () => {
-    void refreshData(selectedDays, selectedConvId);
+    void refreshData(selectedDays, userPinnedConv ? selectedConvId : null);
   });
 
   document.getElementById('btn-auto')?.addEventListener('click', () => {
@@ -1514,10 +1664,26 @@ function render() {
   root.querySelectorAll<HTMLButtonElement>('button[data-float-scope]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const sc = btn.dataset.floatScope as UserSettings['floatingScope'];
-      if (sc === 'conversation' || sc === 'global') {
+      if (sc === 'conversation' || sc === 'project' || sc === 'global') {
         void apiSaveSettings({ floatingScope: sc });
       }
     });
+  });
+
+  root.querySelectorAll<HTMLButtonElement>('button[data-default-project-scope]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const ps = btn.dataset.defaultProjectScope as UserSettings['projectScope'];
+      if (ps === 'active' || ps === 'all') {
+        void apiSaveSettings({ projectScope: ps });
+        selectProjectFilter(ps);
+      }
+    });
+  });
+
+  document.getElementById('set-autofollow')?.addEventListener('change', (ev) => {
+    const val = (ev.target as HTMLInputElement).checked;
+    void apiSaveSettings({ autoFollowProject: val });
+    configureAutoRefreshTimer(autoRefresh);
   });
 
   const opacityInput = document.getElementById('set-float-opacity') as HTMLInputElement | null;
@@ -1720,6 +1886,19 @@ async function init() {
     lastError = err instanceof Error ? err.message : String(err);
     render();
   }
+}
+
+const triggerFocusRefresh = () => {
+  if (data && settings.autoFollowProject && Date.now() - lastFetchAtMs > 1500) {
+    void refreshData(selectedDays, userPinnedConv ? selectedConvId : null, { silent: true });
+  }
+};
+
+window.addEventListener('focus', triggerFocusRefresh);
+if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) triggerFocusRefresh();
+  });
 }
 
 void init();

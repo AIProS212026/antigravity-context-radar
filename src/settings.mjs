@@ -4,6 +4,8 @@ import path from 'node:path';
 
 export const DEFAULT_SETTINGS = {
   theme: 'auto',
+  projectScope: 'active',
+  autoFollowProject: true,
   autoRefreshEnabled: false,
   autoRefreshSeconds: 5,
   defaultTimeframeDays: 7,
@@ -27,10 +29,11 @@ export const DEFAULT_SETTINGS = {
 };
 
 const VALID_THEMES = new Set(['auto', 'light', 'dark']);
+const VALID_PROJECT_SCOPES = new Set(['active', 'all']);
 const VALID_REFRESH_SECS = new Set([3, 5, 10, 30]);
 const VALID_TIMEFRAMES = new Set([1, 7, 30, 0]);
 const VALID_FLOATING_MODES = new Set(['pill', 'card']);
-const VALID_FLOATING_SCOPES = new Set(['conversation', 'global']);
+const VALID_FLOATING_SCOPES = new Set(['conversation', 'project', 'global']);
 
 export function resolveDataDir(dataDir = null) {
   return (
@@ -51,6 +54,13 @@ export function normalizeSettings(raw = {}) {
   const rawSounds = src.sounds && typeof src.sounds === 'object' ? src.sounds : {};
 
   const theme = VALID_THEMES.has(src.theme) ? src.theme : DEFAULT_SETTINGS.theme;
+  const projectScope = VALID_PROJECT_SCOPES.has(src.projectScope)
+    ? src.projectScope
+    : DEFAULT_SETTINGS.projectScope;
+  const autoFollowProject =
+    typeof src.autoFollowProject === 'boolean'
+      ? src.autoFollowProject
+      : DEFAULT_SETTINGS.autoFollowProject;
   const autoRefreshSeconds = VALID_REFRESH_SECS.has(Number(src.autoRefreshSeconds))
     ? Number(src.autoRefreshSeconds)
     : DEFAULT_SETTINGS.autoRefreshSeconds;
@@ -79,6 +89,8 @@ export function normalizeSettings(raw = {}) {
 
   return {
     theme,
+    projectScope,
+    autoFollowProject,
     autoRefreshEnabled:
       typeof src.autoRefreshEnabled === 'boolean'
         ? src.autoRefreshEnabled

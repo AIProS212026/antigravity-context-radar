@@ -1,6 +1,14 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import {
+  extractWorkspacePathsFromSteps,
+  loadActiveContext,
+  loadConvProjectsCache,
+  loadProjectCatalog,
+  matchPathToProjectId,
+} from './projects.mjs';
+import { resolveDataDir } from './settings.mjs';
 
 export function getContextWindow(modelName = '') {
   const m = String(modelName).toLowerCase();
@@ -33,21 +41,65 @@ function getBrainAndAnnotationDirs() {
     .filter((entry) => fs.existsSync(entry.brainDir));
 }
 
+function parseAnnotationContent(content) {
+  const m = content.match(/title:\s*"((?:[^"\\]|\\.)*)"/);
+  const title = m && m[1] ? m[1].replace(/\\"/g, '"').replace(/\\\\/g, '\\').trim() : null;
+  let lastViewedAtMs = null;
+  const viewMatch = content.match(
+    /last_user_view_time:\s*\{\s*seconds:\s*(\d+)(?:\s+nanos:\s*(\d+))?\s*\}/,
+  );
+  if (viewMatch && viewMatch[1]) {
+    const sec = Number(viewMatch[1]);
+    const nanos = viewMatch[2] ? Number(viewMatch[2]) : 0;
+    if (Number.isFinite(sec) && sec > 0) {
+      lastViewedAtMs = sec * 1000 + Math.floor((Number.isFinite(nanos) ? nanos : 0) / 1e6);
+    }
+  }
+  return { title, lastViewedAtMs };
+}
+
 function readAnnotationInfo(annotationsDirs, convId) {
   for (const dir of annotationsDirs) {
     const file = path.join(dir, `${convId}.pbtxt`);
     if (!fs.existsSync(file)) continue;
     try {
       const content = fs.readFileSync(file, 'utf8');
-      const m = content.match(/title:\s*"((?:[^"\\]|\\.)*)"/);
-      const title =
-        m && m[1] ? m[1].replace(/\\"/g, '"').replace(/\\\\/g, '\\').trim() : null;
-      return { exists: true, title };
+      const { title, lastViewedAtMs } = parseAnnotationContent(content);
+      return { exists: true, title, lastViewedAtMs };
     } catch {
-      return { exists: true, title: null };
+      return { exists: true, title: null, lastViewedAtMs: null };
     }
   }
-  return { exists: false, title: null };
+  return { exists: false, title: null, lastViewedAtMs: null };
+}
+
+function scanAllAnnotationsForActiveView(annotationsDirs) {
+  const byConv = new Map();
+  for (const dir of annotationsDirs) {
+    if (!fs.existsSync(dir)) continue;
+    let entries;
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    for (const ent of entries) {
+      if (!ent.isFile() || !ent.name.endsWith('.pbtxt')) continue;
+      const convId = ent.name.slice(0, -'.pbtxt'.length);
+      try {
+        const content = fs.readFileSync(path.join(dir, ent.name), 'utf8');
+        const { title, lastViewedAtMs } = parseAnnotationContent(content);
+        if (lastViewedAtMs === null) continue;
+        const prev = byConv.get(convId);
+        if (!prev || lastViewedAtMs > prev.lastViewedAtMs) {
+          byConv.set(convId, { convId, title, lastViewedAtMs });
+        }
+      } catch {
+        // Ignore unreadable annotation files.
+      }
+    }
+  }
+  return Array.from(byConv.values()).sort((a, b) => b.lastViewedAtMs - a.lastViewedAtMs);
 }
 
 function extractFallbackTitle(steps, convId) {
@@ -541,6 +593,9 @@ function analyzeConversation(convId, filePath, mtimeMs, annotationsDirs, timings
     totalOutputTokensWithSubagents: outputTotal,
     updatedAt: new Date(lastTimestampMs).toISOString(),
     updatedAtMs: lastTimestampMs,
+    lastViewedAtMs: annInfo.lastViewedAtMs,
+    projectId: null,
+    projectName: null,
     requests: timeline.length,
     compactionRequests,
     userTurns,
@@ -567,6 +622,7 @@ function analyzeConversation(convId, filePath, mtimeMs, annotationsDirs, timings
     _speedSamples: speedSamples,
     _timeline: timeline,
     _childSubagents: [],
+    _workspaceHints: extractWorkspacePathsFromSteps(steps),
   };
 }
 
@@ -575,23 +631,39 @@ function stripPrivate(c) {
     _speedSamples,
     _timeline,
     _childSubagents,
+    _workspaceHints,
     warmUncachedInputTokens,
     warmCacheReadTokens,
     updatedAtMs,
+    lastViewedAtMs,
     ...rest
   } = c;
   return rest;
 }
 
+function getProjectName(projectId, catalog) {
+  if (!projectId) return 'Outside of Project';
+  const def = catalog.byId.get(projectId);
+  if (def?.name) return def.name;
+  if (projectId === 'outside-of-project') return 'Outside of Project';
+  return projectId.slice(0, 8);
+}
+
 export function collectUsageData({
   days = 7,
   conversationId = null,
+  projectId = 'all',
   dataDir = null,
   maxConversations = 100,
 } = {}) {
+  const resolvedDataDir = resolveDataDir(dataDir);
   const roots = getBrainAndAnnotationDirs();
   const annotationsDirs = roots.map((r) => r.annotationsDir);
-  const { byConv: timingsByConv, timingHookActive } = loadTimingsMap(dataDir);
+  const { byConv: timingsByConv, timingHookActive } = loadTimingsMap(resolvedDataDir);
+  const catalog = loadProjectCatalog();
+  const convProjCache = loadConvProjectsCache(resolvedDataDir);
+  const activeCtx = loadActiveContext(resolvedDataDir);
+  const allAnnotationViews = scanAllAnnotationsForActiveView(annotationsDirs);
 
   const normalizedDays =
     days === null || days === undefined || days === '' ? 7 : Number(days);
@@ -694,8 +766,221 @@ export function collectUsageData({
     conv.totalOutputTokensWithSubagents = conv.outputTokens + conv.subagentOutputTokens;
   }
 
-  const mainConvs = parsed.filter((c) => !c.isSubagent);
-  const subConvs = parsed.filter((c) => c.isSubagent);
+  // Resolve projectId & projectName for every conversation cleanly.
+  const resolveProjectIdForConv = (convId, convObj = null, visited = new Set()) => {
+    if (!convId || visited.has(convId)) return 'outside-of-project';
+    visited.add(convId);
+
+    if (
+      convObj?.isSubagent &&
+      convObj.rootConversationId &&
+      convObj.rootConversationId !== convId
+    ) {
+      const rootObj = convById.get(convObj.rootConversationId) || null;
+      const rootPid = resolveProjectIdForConv(convObj.rootConversationId, rootObj, visited);
+      if (rootPid && rootPid !== 'outside-of-project') return rootPid;
+    }
+
+    const cached = convProjCache.byConv?.[convId];
+    if (cached?.projectId && typeof cached.projectId === 'string') {
+      return cached.projectId;
+    }
+    if (cached?.workspacePath) {
+      const matched = matchPathToProjectId(cached.workspacePath, catalog);
+      if (matched) return matched;
+    }
+
+    const tBucket = timingsByConv.get(convId);
+    if (tBucket) {
+      const combined = [...tBucket.pre, ...tBucket.stop].sort((a, b) => b.ts_ms - a.ts_ms);
+      for (const ev of combined) {
+        if (ev.projectId && typeof ev.projectId === 'string') return ev.projectId;
+        if (ev.workspacePath) {
+          const matched = matchPathToProjectId(ev.workspacePath, catalog);
+          if (matched) return matched;
+        }
+      }
+    }
+
+    const hints = convObj?._workspaceHints;
+    if (Array.isArray(hints)) {
+      for (const h of hints) {
+        const matched = matchPathToProjectId(h, catalog);
+        if (matched) return matched;
+      }
+    }
+
+    if (!convObj && allTranscriptByConv.has(convId)) {
+      try {
+        const steps = parseTranscriptSteps(allTranscriptByConv.get(convId).transcriptPath);
+        const stepHints = extractWorkspacePathsFromSteps(steps);
+        for (const h of stepHints) {
+          const matched = matchPathToProjectId(h, catalog);
+          if (matched) return matched;
+        }
+      } catch {
+        // Ignore unreadable transcript.
+      }
+    }
+
+    return 'outside-of-project';
+  };
+
+  for (const conv of parsed) {
+    const pid = resolveProjectIdForConv(conv.id, conv);
+    conv.projectId = pid;
+    conv.projectName = getProjectName(pid, catalog);
+  }
+
+  // Detect active conversation & active project by comparing last_user_view_time vs latest hook context.
+  const envConvId = process.env.ANTIGRAVITY_CONVERSATION_ID || null;
+  const envProjId = process.env.ANTIGRAVITY_PROJECT_ID || null;
+
+  const mainAnnotationViews = allAnnotationViews.filter(
+    (v) => !subagentLinks.has(v.convId) && !convById.get(v.convId)?.isSubagent,
+  );
+  const latestView = mainAnnotationViews[0] || null;
+  const hookTs = typeof activeCtx?.ts_ms === 'number' ? activeCtx.ts_ms : 0;
+  const viewTs = typeof latestView?.lastViewedAtMs === 'number' ? latestView.lastViewedAtMs : 0;
+
+  let activeConversationId = null;
+  let activeProjectId = null;
+
+  if (hookTs > viewTs && hookTs > 0) {
+    activeConversationId =
+      activeCtx.conversationId ||
+      latestView?.convId ||
+      envConvId ||
+      parsed.find((c) => !c.isSubagent)?.id ||
+      null;
+    if (activeCtx.projectId && typeof activeCtx.projectId === 'string') {
+      activeProjectId = activeCtx.projectId;
+    } else if (activeCtx.conversationId) {
+      const pid = resolveProjectIdForConv(
+        activeCtx.conversationId,
+        convById.get(activeCtx.conversationId) || null,
+      );
+      if (pid && pid !== 'outside-of-project') activeProjectId = pid;
+    }
+    if (!activeProjectId) {
+      const paths = [
+        ...(Array.isArray(activeCtx.workspacePaths) ? activeCtx.workspacePaths : []),
+        ...(activeCtx.cwd ? [activeCtx.cwd] : []),
+      ];
+      for (const p of paths) {
+        const matched = matchPathToProjectId(p, catalog);
+        if (matched) {
+          activeProjectId = matched;
+          break;
+        }
+      }
+    }
+  } else if (latestView) {
+    activeConversationId = latestView.convId;
+    const viewedConvObj = convById.get(latestView.convId) || null;
+    activeProjectId = viewedConvObj?.projectId || resolveProjectIdForConv(latestView.convId, null);
+  }
+
+  if (!activeConversationId) {
+    const firstMain = parsed.find((c) => !c.isSubagent) || parsed[0] || null;
+    activeConversationId = envConvId || firstMain?.id || null;
+  }
+  if (!activeProjectId) {
+    if (envProjId) {
+      activeProjectId = envProjId;
+    } else if (activeConversationId) {
+      const activeConvObj = convById.get(activeConversationId) || null;
+      activeProjectId =
+        activeConvObj?.projectId || resolveProjectIdForConv(activeConversationId, null);
+    } else {
+      activeProjectId = 'outside-of-project';
+    }
+  }
+  const activeProjectName = getProjectName(activeProjectId, catalog);
+
+  // Build project summary list across all conversations in timeframe before project filtering.
+  const projStatsMap = new Map();
+  const ensureProjBucket = (pid) => {
+    let b = projStatsMap.get(pid);
+    if (!b) {
+      const def = catalog.byId.get(pid);
+      b = {
+        id: pid,
+        name: getProjectName(pid, catalog),
+        folderPath: def?.folderPath || null,
+        mainConversations: 0,
+        subagentRuns: 0,
+        requests: 0,
+        outputTokens: 0,
+        _lastActiveMs: 0,
+      };
+      projStatsMap.set(pid, b);
+    }
+    return b;
+  };
+
+  for (const def of catalog.list) {
+    if (!def.isSidecar || def.folderPaths.length > 0) {
+      ensureProjBucket(def.id);
+    }
+  }
+  if (activeProjectId) ensureProjBucket(activeProjectId);
+
+  for (const conv of parsed) {
+    const bucket = ensureProjBucket(conv.projectId || 'outside-of-project');
+    if (conv.isSubagent) bucket.subagentRuns += 1;
+    else bucket.mainConversations += 1;
+    bucket.requests += conv.requests;
+    bucket.outputTokens += conv.outputTokens;
+    if (conv.updatedAtMs > bucket._lastActiveMs) {
+      bucket._lastActiveMs = conv.updatedAtMs;
+    }
+  }
+
+  const projects = Array.from(projStatsMap.values())
+    .map(({ _lastActiveMs, ...rest }) => ({
+      ...rest,
+      lastActiveAt: _lastActiveMs > 0 ? new Date(_lastActiveMs).toISOString() : null,
+      _lastActiveMs,
+      isActive: rest.id === activeProjectId,
+    }))
+    .sort((a, b) => {
+      if (a.isActive !== b.isActive) return a.isActive ? -1 : 1;
+      if (a._lastActiveMs !== b._lastActiveMs) return b._lastActiveMs - a._lastActiveMs;
+      return a.name.localeCompare(b.name);
+    })
+    .map(({ _lastActiveMs, ...rest }) => rest);
+
+  // Apply projectId filter.
+  const rawProjFilter = typeof projectId === 'string' ? projectId.trim() : '';
+  let effectiveProjectId = null;
+  let projectFilterMode = 'all';
+
+  if (rawProjFilter === 'active') {
+    effectiveProjectId = activeProjectId;
+    projectFilterMode = 'active';
+  } else if (!rawProjFilter || rawProjFilter === 'all') {
+    effectiveProjectId = null;
+    projectFilterMode = 'all';
+  } else {
+    projectFilterMode = 'specific';
+    if (catalog.byId.has(rawProjFilter) || projStatsMap.has(rawProjFilter)) {
+      effectiveProjectId = rawProjFilter;
+    } else {
+      const lower = rawProjFilter.toLowerCase();
+      const matched = projects.find(
+        (p) => p.id.toLowerCase() === lower || p.name.toLowerCase() === lower,
+      );
+      effectiveProjectId = matched ? matched.id : rawProjFilter;
+    }
+  }
+
+  const scopedParsed = effectiveProjectId
+    ? parsed.filter((c) => c.projectId === effectiveProjectId)
+    : parsed;
+
+  const mainConvs = scopedParsed.filter((c) => !c.isSubagent);
+  const subConvs = scopedParsed.filter((c) => c.isSubagent);
 
   // Pass 3: aggregate global, per-model, and subagent metrics.
   let requests = 0;
@@ -731,7 +1016,7 @@ export function collectUsageData({
   const subSpeedSamples = [];
   const subTypeMap = new Map();
 
-  for (const conv of parsed) {
+  for (const conv of scopedParsed) {
     requests += conv.requests;
     compactionRequests += conv.compactionRequests;
     userTurns += conv.userTurns;
@@ -879,16 +1164,17 @@ export function collectUsageData({
   const subShareReq = requests > 0 ? round4(subRequests / requests) : 0;
   const subShareOut = outputTokens > 0 ? round4(subOutput / outputTokens) : 0;
 
-  const envConvId = process.env.ANTIGRAVITY_CONVERSATION_ID || null;
   const targetConv =
-    (conversationId && parsed.find((c) => c.id === conversationId || c.id.startsWith(conversationId))) ||
-    (envConvId && parsed.find((c) => c.id === envConvId)) ||
+    (conversationId &&
+      scopedParsed.find((c) => c.id === conversationId || c.id.startsWith(conversationId))) ||
+    (activeConversationId && scopedParsed.find((c) => c.id === activeConversationId)) ||
+    (envConvId && scopedParsed.find((c) => c.id === envConvId)) ||
     mainConvs[0] ||
-    parsed[0] ||
+    scopedParsed[0] ||
     null;
 
   // Ensure main conversations + recent subagents fit comfortably inside maxConversations while keeping all subagents in subagents.runs.
-  const conversations = parsed.slice(0, maxConversations).map(stripPrivate);
+  const conversations = scopedParsed.slice(0, maxConversations).map(stripPrivate);
   const subagentRunsList = subConvs.slice(0, maxConversations).map(stripPrivate);
 
   let selectedConversation = null;
@@ -910,7 +1196,17 @@ export function collectUsageData({
     generatedAt: new Date().toISOString(),
     timeframeDays: Number.isFinite(normalizedDays) && normalizedDays > 0 ? normalizedDays : 0,
     timingHookActive,
-    totalConversationsScanned: parsed.length,
+    activeProjectId,
+    activeProjectName,
+    activeConversationId,
+    selectedProjectId: effectiveProjectId || 'all',
+    selectedProjectName: effectiveProjectId
+      ? getProjectName(effectiveProjectId, catalog)
+      : 'All Projects',
+    projectFilterMode,
+    projects,
+    totalConversationsScanned: scopedParsed.length,
+    totalAllProjectConversations: parsed.length,
     summary: {
       requests,
       compactionRequests,
@@ -996,6 +1292,9 @@ export function formatMarkdownReport(data) {
 
   lines.push(`# Antigravity Usage Monitor (${tfLabel})`);
   lines.push('');
+  lines.push(
+    `- **Project Scope**: ${data.selectedProjectName || 'All Projects'}${data.activeProjectName ? ` (Active: ${data.activeProjectName})` : ''}`,
+  );
   lines.push(
     `- **Requests**: ${fmtNum(s.requests)} model calls across ${fmtNum(s.mainConversations)} main conversations + ${fmtNum(s.subagentRuns)} subagent runs (${fmtNum(s.userTurns)} user turns, ${fmtNum(s.toolCalls)} tool calls, ${fmtNum(s.compactionRequests)} compactions)`,
   );

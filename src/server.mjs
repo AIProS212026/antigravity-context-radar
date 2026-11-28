@@ -10,6 +10,7 @@ import {
 } from '@modelcontextprotocol/sdk/types.js';
 import { closeFloatingWidget, launchFloatingWindow } from './floating.mjs';
 import { collectUsageData, formatMarkdownReport } from './metrics.mjs';
+import { syncConvProjectsFromLS } from './projects.mjs';
 import { loadSettings, resolveDataDir, saveSettings } from './settings.mjs';
 import { SOUND_KINDS, playSystemSound } from './sound_wav.mjs';
 
@@ -34,7 +35,7 @@ function readAppHtml() {
 }
 
 const server = new Server(
-  { name: 'usage-monitor', version: '1.3.2' },
+  { name: 'usage-monitor', version: '1.4.0' },
   { capabilities: { tools: {}, resources: {} } },
 );
 
@@ -48,6 +49,11 @@ const INPUT_SCHEMA = {
     conversationId: {
       type: 'string',
       description: 'Optional conversation ID (or prefix) to inspect in detail.',
+    },
+    projectId: {
+      type: 'string',
+      description:
+        "Project scope: 'active' (follow active project), 'all' (all projects), or a specific project ID/name. Defaults to saved projectScope setting.",
     },
   },
   additionalProperties: false,
@@ -242,15 +248,22 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
   }
 
   const settings = loadSettings(DATA_DIR);
+  await syncConvProjectsFromLS(DATA_DIR, { throttleMs: 45000, timeoutMs: 3500 });
+
   const days = args.days !== undefined ? Number(args.days) : settings.defaultTimeframeDays;
   const conversationId =
     typeof args.conversationId === 'string' && args.conversationId.trim()
       ? args.conversationId.trim()
       : null;
+  const projectId =
+    typeof args.projectId === 'string' && args.projectId.trim()
+      ? args.projectId.trim()
+      : settings.projectScope;
 
   const data = collectUsageData({
     days: Number.isFinite(days) ? days : settings.defaultTimeframeDays,
     conversationId,
+    projectId,
     dataDir: DATA_DIR,
   });
 

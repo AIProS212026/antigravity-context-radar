@@ -1,4 +1,4 @@
-param(
+﻿param(
     [Parameter(Mandatory = $true)][string]$ApiBase,
     [Parameter(Mandatory = $true)][string]$Token,
     [Parameter(Mandatory = $true)][string]$DataDir
@@ -62,6 +62,7 @@ public class UmHudWin32 {
       <!-- PILL VIEW -->
       <StackPanel x:Name="PillView" Orientation="Horizontal" VerticalAlignment="Center" Visibility="Visible">
         <Ellipse x:Name="PillDot" Width="8" Height="8" Fill="#10B981" Margin="0,0,7,0" VerticalAlignment="Center"/>
+        <TextBlock x:Name="PillProj" Text="" MaxWidth="115" TextTrimming="CharacterEllipsis" FontFamily="Segoe UI" FontSize="11.5" FontWeight="SemiBold" Foreground="#94A3B8" VerticalAlignment="Center" Margin="0,0,8,0" Visibility="Collapsed"/>
         <TextBlock x:Name="PillSpeed" Text="-- tok/s" FontFamily="Segoe UI" FontSize="12" FontWeight="SemiBold" Foreground="#F8FAFC" VerticalAlignment="Center" Margin="0,0,10,0"/>
         <TextBlock x:Name="PillCtx" Text="Ctx --%" FontFamily="Segoe UI" FontSize="12" FontWeight="SemiBold" Foreground="#38BDF8" VerticalAlignment="Center" Margin="0,0,10,0"/>
         <TextBlock x:Name="PillCache" Text="Cache --%" FontFamily="Segoe UI" FontSize="12" Foreground="#10B981" VerticalAlignment="Center" Margin="0,0,10,0"/>
@@ -149,6 +150,7 @@ $RootBorder = $window.FindName("RootBorder")
 $PillView = $window.FindName("PillView")
 $CardView = $window.FindName("CardView")
 $PillDot = $window.FindName("PillDot")
+$PillProj = $window.FindName("PillProj")
 $PillSpeed = $window.FindName("PillSpeed")
 $PillCtx = $window.FindName("PillCtx")
 $PillCache = $window.FindName("PillCache")
@@ -247,6 +249,7 @@ function Apply-WidgetTheme([string]$themeName, [double]$ctxPct, [double]$warnPct
         $ctxBrush = New-Brush "#F59E0B"
     }
 
+    $PillProj.Foreground = $fgSub
     $PillSpeed.Foreground = $fgMain
     $PillReq.Foreground = $fgSub
     $PillCtx.Foreground = $ctxBrush
@@ -372,13 +375,35 @@ $RefreshHud = {
             $reqText = ("{0} (+{1}s)" -f $hud.mainRequests, $hud.subagentRequests)
         }
 
+        $projName = ""
+        if ($null -ne $hud.projectName) { $projName = [string]$hud.projectName }
+        if ($projName -ne "") {
+            $PillProj.Text = $projName
+            $PillProj.Visibility = [System.Windows.Visibility]::Visible
+        } else {
+            $PillProj.Visibility = [System.Windows.Visibility]::Collapsed
+        }
+
         $PillSpeed.Text = "$spd tok/s"
         $PillCtx.Text = ("Ctx {0}% ({1})" -f $ctxPct, $ctxTok)
         $PillCache.Text = ("Cache {0}%" -f $cachePct)
         $PillReq.Text = ("Req {0}" -f $hud.requests)
 
-        $CardConv.Text = [string]$hud.activeTitle
-        if ([string]$hud.scope -eq "global") { $CardScopeText.Text = "All" } else { $CardScopeText.Text = "Conv" }
+        $hudScope = [string]$hud.scope
+        if ($hudScope -eq "global") {
+            $CardScopeText.Text = "All"
+            $CardConv.Text = [string]$hud.activeTitle
+        } elseif ($hudScope -eq "project") {
+            $CardScopeText.Text = "Proj"
+            $CardConv.Text = [string]$hud.activeTitle
+        } else {
+            $CardScopeText.Text = "Conv"
+            if ($projName -ne "") {
+                $CardConv.Text = ("{0} · {1}" -f $projName, [string]$hud.activeTitle)
+            } else {
+                $CardConv.Text = [string]$hud.activeTitle
+            }
+        }
         $CardSpeed.Text = "$spd tok/s"
         $CardCtx.Text = ("{0}% ({1})" -f $ctxPct, $ctxTok)
         $CardCache.Text = ("{0}%" -f $cachePct)

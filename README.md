@@ -1,8 +1,8 @@
 <p align="center">
-  <img src="assets/logo.svg" alt="Context Radar logo" width="96" height="96" />
+  <img src="assets/logo.svg" alt="Antigravity Context Radar logo" width="96" height="96" />
 </p>
 
-<h1 align="center">Context Radar</h1>
+<h1 align="center">Antigravity Context Radar</h1>
 
 <p align="center">
   An Antigravity <strong>skill + plugin</strong> for real-time <strong>context window health</strong>, <strong>token speed (<code>tok/s</code>)</strong>, <strong>prompt cache efficiency &amp; resets</strong>, <strong>request &amp; subagent telemetry</strong>, and <strong>active-project auto-follow</strong>.
@@ -77,7 +77,7 @@ npm run build
 ## Repository Structure
 
 ```text
-context-radar/
+antigravity-context-radar/
 ├── plugin.json
 ├── package.json
 ├── mcp_config.json

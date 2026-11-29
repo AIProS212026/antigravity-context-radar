@@ -1,6 +1,6 @@
-# Contributing to Context Radar
+# Contributing to Antigravity Context Radar
 
-Thanks for your interest in contributing to **Context Radar**!
+Thanks for your interest in contributing to **Antigravity Context Radar**!
 
 ## Prerequisites
 
@@ -11,7 +11,7 @@ Thanks for your interest in contributing to **Context Radar**!
 
 ```bash
 git clone <your-repo-url>
-cd context-radar
+cd antigravity-context-radar
 npm install
 npm run build
 ```

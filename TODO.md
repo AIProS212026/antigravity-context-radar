@@ -1,4 +1,4 @@
-# Context Radar — Roadmap & TODO
+# Antigravity Context Radar — Roadmap & TODO
 
 This file tracks shipped capabilities (`v1.0.0`) and planned local telemetry features for upcoming releases. Every planned item relies strictly on local Antigravity telemetry (`transcript.jsonl`, `hooks.json`, `annotations/*.pbtxt`, and workspace metadata).
 

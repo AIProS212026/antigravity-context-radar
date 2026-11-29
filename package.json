@@ -4,7 +4,7 @@
   "private": false,
   "type": "module",
   "license": "MIT",
-  "description": "Context Radar — Antigravity skill and plugin for real-time context window health, token generation speed (tok/s), prompt cache efficiency, request counts, subagent analytics, and active-project tracking.",
+  "description": "Antigravity Context Radar — Antigravity skill and plugin for real-time context window health, token generation speed (tok/s), prompt cache efficiency, request counts, subagent analytics, and active-project tracking.",
   "keywords": [
     "antigravity",
     "plugin",

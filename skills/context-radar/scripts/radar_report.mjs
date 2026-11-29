@@ -168,7 +168,7 @@ function extractWorkspacePathsFromSteps(steps) {
 import os2 from "node:os";
 import path2 from "node:path";
 function resolveDataDir(dataDir = null) {
-  return dataDir || process.env.PLUGIN_DATA || path2.join(os2.homedir(), ".gemini", "antigravity", "plugin_data", "usage-monitor");
+  return dataDir || process.env.PLUGIN_DATA || path2.join(os2.homedir(), ".gemini", "antigravity", "plugin_data", "context-radar");
 }
 
 // src/metrics.mjs
@@ -366,7 +366,15 @@ function loadTimingsMap(dataDir) {
   if (process.env.PLUGIN_DATA && process.env.PLUGIN_DATA !== dataDir) {
     candidates.push(path3.join(process.env.PLUGIN_DATA, "timings.jsonl"));
   }
-  const fallback = path3.join(
+  const defaultDataTimings = path3.join(
+    os3.homedir(),
+    ".gemini",
+    "antigravity",
+    "plugin_data",
+    "context-radar",
+    "timings.jsonl"
+  );
+  const legacyDataTimings = path3.join(
     os3.homedir(),
     ".gemini",
     "antigravity",
@@ -374,7 +382,8 @@ function loadTimingsMap(dataDir) {
     "usage-monitor",
     "timings.jsonl"
   );
-  if (!candidates.includes(fallback)) candidates.push(fallback);
+  if (!candidates.includes(defaultDataTimings)) candidates.push(defaultDataTimings);
+  if (!candidates.includes(legacyDataTimings)) candidates.push(legacyDataTimings);
   const byConv = /* @__PURE__ */ new Map();
   let totalEntries = 0;
   for (const file of candidates) {
@@ -1270,7 +1279,7 @@ function formatMarkdownReport(data2) {
   const sub = data2.subagents;
   const tfLabel = data2.timeframeDays > 0 ? `Last ${data2.timeframeDays} days` : "All time";
   const lines = [];
-  lines.push(`# Antigravity Usage Monitor (${tfLabel})`);
+  lines.push(`# Context Radar (${tfLabel})`);
   lines.push("");
   lines.push(
     `- **Project Scope**: ${data2.selectedProjectName || "All Projects"}${data2.activeProjectName ? ` (Active: ${data2.activeProjectName})` : ""}`

@@ -30,7 +30,7 @@ if (Test-Path $PidFile) {
 Add-Type -TypeDefinition @"
 using System;
 using System.Runtime.InteropServices;
-public class UmHudWin32 {
+public class CrHudWin32 {
   [DllImport("user32.dll")]
   public static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
 }
@@ -39,7 +39,7 @@ public class UmHudWin32 {
 [xml]$xaml = @"
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="Usage Monitor HUD"
+        Title="Context Radar HUD"
         WindowStyle="None"
         AllowsTransparency="True"
         Background="Transparent"
@@ -84,7 +84,7 @@ public class UmHudWin32 {
             <ColumnDefinition Width="Auto"/>
           </Grid.ColumnDefinitions>
           <Ellipse x:Name="CardDot" Grid.Column="0" Width="8" Height="8" Fill="#10B981" VerticalAlignment="Center" Margin="0,0,6,0"/>
-          <TextBlock x:Name="CardTitle" Grid.Column="1" Text="Usage Monitor" FontFamily="Segoe UI" FontSize="12.5" FontWeight="Bold" Foreground="#F8FAFC" VerticalAlignment="Center"/>
+          <TextBlock x:Name="CardTitle" Grid.Column="1" Text="Context Radar" FontFamily="Segoe UI" FontSize="12.5" FontWeight="Bold" Foreground="#F8FAFC" VerticalAlignment="Center"/>
           <Border x:Name="CardScopeBadge" Grid.Column="2" CornerRadius="8" Background="#273449" Padding="6,1" Margin="0,0,5,0" VerticalAlignment="Center">
             <TextBlock x:Name="CardScopeText" Text="Conv" FontFamily="Segoe UI" FontSize="10" FontWeight="SemiBold" Foreground="#94A3B8"/>
           </Border>
@@ -203,7 +203,7 @@ function Set-HudTopmost([bool]$pinned) {
         $hwnd = (New-Object System.Windows.Interop.WindowInteropHelper($window)).Handle
         if ($hwnd -ne [IntPtr]::Zero) {
             if ($pinned) { $flag = [IntPtr](-1) } else { $flag = [IntPtr](-2) }
-            [UmHudWin32]::SetWindowPos($hwnd, $flag, 0, 0, 0, 0, 0x0013) | Out-Null
+            [CrHudWin32]::SetWindowPos($hwnd, $flag, 0, 0, 0, 0, 0x0013) | Out-Null
         }
     } catch {}
 }
@@ -345,7 +345,7 @@ $timer.Interval = [TimeSpan]::FromSeconds(2)
 
 $RefreshHud = {
     try {
-        $hud = Invoke-RestMethod -Method Get -Uri "$ApiBase/api/hud" -Headers @{ "x-um-token" = $Token } -TimeoutSec 2
+        $hud = Invoke-RestMethod -Method Get -Uri "$ApiBase/api/hud" -Headers @{ "x-cr-token" = $Token } -TimeoutSec 2
         $script:FailCount = 0
 
         $s = $hud.settings

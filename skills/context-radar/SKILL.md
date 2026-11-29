@@ -1,60 +1,73 @@
 ---
-name: usage-monitor
+name: context-radar
 description: >-
-  Monitor Antigravity token speed (tok/s), context window usage, prompt cache
-  hit rate, request counts, and subagent runs across current and historical
-  conversations. Supports Light/Dark/Auto themes, task sound effects, and a
-  floating desktop panel. Use when the user asks for usage telemetry, token
-  throughput/speed, context window fill, cache efficiency/resets, request
-  counts, model/subagent breakdowns, or wants to open the side-pane or floating
-  Usage Monitor dashboard.
+  Monitor Antigravity context window fill, token generation speed (tok/s),
+  prompt cache hit rate & resets, request counts, and subagent runs across your
+  active project and historical conversations. Supports Light/Dark/Auto themes,
+  task sound effects, and a frameless floating HUD. Use when the user asks for
+  context telemetry, token throughput/speed, context window fill, cache
+  efficiency/resets, request counts, model/subagent breakdowns, or wants to
+  open the side-pane or floating Context Radar dashboard.
 ---
 
-# Usage Monitor
+# Context Radar
 
-Track Antigravity **token speed (`tok/s`)**, **context window usage**, **prompt
-cache efficiency**, **request counts**, and **subagent runs** across active and
-historical conversations.
+Track real-time Antigravity **context window fill**, **token speed (`tok/s`)**,
+**prompt cache efficiency & resets**, **request counts**, and **subagent runs**
+scoped automatically to your active project or across all projects.
+
+> **Scope note:** Context Radar analyzes **local Antigravity telemetry**
+> (`transcript.jsonl`, hooks `timings.jsonl`, `annotations/*.pbtxt`, and
+> workspace/project metadata). Server-side account quota ceilings and plan
+> reset timers are not exposed locally and are intentionally not guessed.
 
 ## When to Use Which Interface
 
-1. **Frameless Floating HUD Object (`open_floating_monitor` / `close_floating_monitor`)**:
-   - Call `open_floating_monitor` when the user asks for a **floating object /
+1. **Frameless Floating HUD Object (`open_floating_radar` / `close_floating_radar`)**:
+   - Call `open_floating_radar` when the user asks for a **floating object /
      floating HUD / overlay** over their desktop or Antigravity window.
-   - On Windows, launches a borderless, transparent, draggable, always-on-top
-     WPF HUD overlay (`Pill` or `Card` style, configurable opacity & scope)
-     backed by a local `127.0.0.1` loopback `/api/hud` endpoint (`mode: "window"`
-     or non-Windows falls back to a standalone browser window).
-   - Call `close_floating_monitor` to dismiss the floating HUD, or manage it
-     from the **Settings** tab / header **Float** button.
+   - On Windows, launches a borderless, transparent, draggable, single-instance
+     WPF HUD overlay (`Pill` or `Card` style, configurable opacity, scope
+     `Active Conv` / `Active Project` / `Global`, and HUD-only Always on Top)
+     backed by a loopback `127.0.0.1` `/api/hud` endpoint (`mode: "window"` or
+     non-Windows falls back to a standalone browser window).
+   - Call `close_floating_radar` to dismiss the floating HUD, or manage it from
+     the **Settings** tab / header **Float** button.
 
-2. **Side-Pane & Left-Sidebar Dashboard (`open_usage_monitor`)**:
-   - Call `open_usage_monitor` (accepts optional `days`, `conversationId`, and `projectId` — defaults to saved `projectScope`, `'active'`) to
-     render the interactive MCP App dashboard in Antigravity's top-right side
-     pane (`+` menu → **Usage Monitor**) or left sidebar (**Usage Monitor**).
-   - Automatically detects and follows the active project (`~/.gemini/config/projects/*.json`, hook context, and `annotations/*.pbtxt` `last_user_view_time`), or lets you switch to any project / **All Projects**.
+2. **Side-Pane & Left-Sidebar Dashboard (`open_context_radar`)**:
+   - Call `open_context_radar` (accepts optional `days`, `conversationId`, and
+     `projectId` — defaults to saved `projectScope`, `'active'`) to render the
+     interactive MCP App dashboard in Antigravity's top-right side pane (`+`
+     menu → **Context Radar**) or left sidebar (**Context Radar**).
+   - Automatically detects and follows the active project
+     (`~/.gemini/config/projects/*.json`, hook workspace context, and
+     `annotations/*.pbtxt` `last_user_view_time`), or lets you switch to any
+     project / **All Projects**.
    - Includes a dedicated **Settings** page (`Overview` | `Subagents` |
      `Conversations` | `Timeline` | `Settings`).
-   - After calling `open_usage_monitor`, keep your chat summary concise — avoid
+   - After calling `open_context_radar`, keep your chat summary concise — avoid
      repeating huge raw tables that the dashboard already shows.
 
 3. **Text / Markdown Summary in Chat (Quick metrics or CLI)**:
-   - Call `get_usage_report` (optional `days`, `conversationId`, `projectId`) when the user
-     wants a concise markdown report directly in chat without opening a UI.
+   - Call `get_telemetry_report` (optional `days`, `conversationId`, `projectId`)
+     when the user wants a concise markdown report directly in chat without
+     opening a UI.
    - If the MCP server is unavailable, run the standalone CLI helper with
      `agy-node`:
      ```powershell
-     agy-node ./scripts/usage_report.mjs --days 7
-     agy-node ./scripts/usage_report.mjs --active-project --days 7
-     agy-node ./scripts/usage_report.mjs --conversation <conversation-id>
-     agy-node ./scripts/usage_report.mjs --days 7 --json
+     agy-node ./scripts/radar_report.mjs --days 7
+     agy-node ./scripts/radar_report.mjs --active-project --days 7
+     agy-node ./scripts/radar_report.mjs --conversation <conversation-id>
+     agy-node ./scripts/radar_report.mjs --days 7 --json
      ```
 
 ## Customization, Themes & Sound Effects
 
 Preferences persist in `${PLUGIN_DATA}/settings.json` across the side-pane UI,
-floating panel, and background hooks:
+floating HUD, and background hooks:
 
+- **Project Tracking**: Default Project Scope (`Active Project` / `All Projects`)
+  and `Auto-follow active project & chat` toggle.
 - **Theme**: `Auto` (follows Antigravity host theme), `Light`, or `Dark`.
 - **Sound Effects**:
   - **Background (`Stop` hook)**: Plays synthesized WAV chimes for **Turn

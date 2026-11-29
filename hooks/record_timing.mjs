@@ -258,7 +258,7 @@ var VALID_TIMEFRAMES = /* @__PURE__ */ new Set([1, 7, 30, 0]);
 var VALID_FLOATING_MODES = /* @__PURE__ */ new Set(["pill", "card"]);
 var VALID_FLOATING_SCOPES = /* @__PURE__ */ new Set(["conversation", "project", "global"]);
 function resolveDataDir(dataDir = null) {
-  return dataDir || process.env.PLUGIN_DATA || path2.join(os2.homedir(), ".gemini", "antigravity", "plugin_data", "usage-monitor");
+  return dataDir || process.env.PLUGIN_DATA || path2.join(os2.homedir(), ".gemini", "antigravity", "plugin_data", "context-radar");
 }
 function clamp(n, min, max, fallback) {
   const num = Number(n);

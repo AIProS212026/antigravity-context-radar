@@ -1,5 +1,5 @@
 {
-  "usage-monitor-timing": {
+  "context-radar-timing": {
     "PreInvocation": [
       {
         "type": "command",

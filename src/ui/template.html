@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Usage Monitor</title>
+    <title>Context Radar</title>
     <style>
       :root,
       [data-theme-mode='auto'] {
@@ -466,14 +466,14 @@
   </head>
   <body>
     <div id="root" class="app">
-      <div class="empty">Initializing Usage Monitor (v1.4.1)...</div>
+      <div class="empty">Initializing Context Radar (v1.0.0)...</div>
     </div>
     <!-- __STANDALONE_BOOTSTRAP__ -->
     <script>
       (function () {
         function showTrapError(label, err) {
           var root = document.getElementById('root');
-          if (!root || root.dataset.umRendered === '1') return;
+          if (!root || root.dataset.crRendered === '1') return;
           var msg = err && (err.stack || err.message) ? (err.stack || err.message) : String(err || 'Unknown error');
           var div = document.createElement('div');
           div.className = 'empty';

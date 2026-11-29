@@ -229,7 +229,15 @@ function loadTimingsMap(dataDir) {
   if (process.env.PLUGIN_DATA && process.env.PLUGIN_DATA !== dataDir) {
     candidates.push(path.join(process.env.PLUGIN_DATA, 'timings.jsonl'));
   }
-  const fallback = path.join(
+  const defaultDataTimings = path.join(
+    os.homedir(),
+    '.gemini',
+    'antigravity',
+    'plugin_data',
+    'context-radar',
+    'timings.jsonl',
+  );
+  const legacyDataTimings = path.join(
     os.homedir(),
     '.gemini',
     'antigravity',
@@ -237,7 +245,8 @@ function loadTimingsMap(dataDir) {
     'usage-monitor',
     'timings.jsonl',
   );
-  if (!candidates.includes(fallback)) candidates.push(fallback);
+  if (!candidates.includes(defaultDataTimings)) candidates.push(defaultDataTimings);
+  if (!candidates.includes(legacyDataTimings)) candidates.push(legacyDataTimings);
 
   const byConv = new Map();
   let totalEntries = 0;
@@ -1290,7 +1299,7 @@ export function formatMarkdownReport(data) {
   const tfLabel = data.timeframeDays > 0 ? `Last ${data.timeframeDays} days` : 'All time';
   const lines = [];
 
-  lines.push(`# Antigravity Usage Monitor (${tfLabel})`);
+  lines.push(`# Context Radar (${tfLabel})`);
   lines.push('');
   lines.push(
     `- **Project Scope**: ${data.selectedProjectName || 'All Projects'}${data.activeProjectName ? ` (Active: ${data.activeProjectName})` : ''}`,

@@ -14,7 +14,7 @@ import { syncConvProjectsFromLS } from './projects.mjs';
 import { loadSettings, resolveDataDir, saveSettings } from './settings.mjs';
 import { SOUND_KINDS, playSystemSound } from './sound_wav.mjs';
 
-const APP_URI = 'ui://usage-monitor/app.html';
+const APP_URI = 'ui://context-radar/app.html';
 const APP_MIME = 'text/html;profile=mcp-app';
 
 function getDataDirArg(argv) {
@@ -29,13 +29,13 @@ const DATA_DIR = resolveDataDir(getDataDirArg(process.argv.slice(2)));
 const PLUGIN_ROOT = path.resolve(__dirname, '..');
 
 function readAppHtml() {
-  const overridePath = process.env.USAGE_MONITOR_APP_HTML;
+  const overridePath = process.env.CONTEXT_RADAR_APP_HTML;
   const htmlPath = overridePath || path.join(__dirname, 'app.html');
   return fs.readFileSync(htmlPath, 'utf8');
 }
 
 const server = new Server(
-  { name: 'usage-monitor', version: '1.4.1' },
+  { name: 'context-radar', version: '1.0.0' },
   { capabilities: { tools: {}, resources: {} } },
 );
 
@@ -63,8 +63,8 @@ server.setRequestHandler(ListResourcesRequestSchema, async () => ({
   resources: [
     {
       uri: APP_URI,
-      name: 'Usage Monitor Dashboard',
-      description: 'Interactive Antigravity usage, speed, context, and cache dashboard.',
+      name: 'Context Radar Dashboard',
+      description: 'Interactive Antigravity context fill, token speed, prompt cache, and subagent telemetry dashboard.',
       mimeType: APP_MIME,
     },
   ],
@@ -90,26 +90,26 @@ server.setRequestHandler(ReadResourceRequestSchema, async (request) => {
 server.setRequestHandler(ListToolsRequestSchema, async () => ({
   tools: [
     {
-      name: 'open_usage_monitor',
-      title: 'Usage Monitor',
+      name: 'open_context_radar',
+      title: 'Context Radar',
       description:
-        'Open the interactive Usage Monitor dashboard showing token speed (tok/s), context window usage, prompt cache hit rate, request counts, subagents, themes, sound settings, and floating HUD controls.',
+        'Open the interactive Context Radar dashboard showing context window fill, token speed (tok/s), prompt cache hit rate, request counts, subagents, themes, sound cues, and floating HUD controls.',
       inputSchema: INPUT_SCHEMA,
       _meta: {
         ui: { resourceUri: APP_URI },
         'com.google.antigravity/ui': {
           entrypoints: [
-            { type: 'aux_pane', title: 'Usage Monitor' },
-            { type: 'global', title: 'Usage Monitor' },
+            { type: 'aux_pane', title: 'Context Radar' },
+            { type: 'global', title: 'Context Radar' },
           ],
         },
       },
     },
     {
-      name: 'open_floating_monitor',
-      title: 'Open Floating Usage Monitor',
+      name: 'open_floating_radar',
+      title: 'Open Floating Context Radar',
       description:
-        'Launch the frameless always-on-top Floating Usage Monitor HUD object (Pill or Card overlay on Windows, or standalone window fallback).',
+        'Launch the frameless always-on-top Floating Context Radar HUD object (Pill or Card overlay on Windows, or standalone window fallback).',
       inputSchema: {
         type: 'object',
         properties: {
@@ -123,9 +123,9 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
       },
     },
     {
-      name: 'close_floating_monitor',
-      title: 'Close Floating Usage Monitor',
-      description: 'Close the running frameless Floating Usage Monitor HUD object.',
+      name: 'close_floating_radar',
+      title: 'Close Floating Context Radar',
+      description: 'Close the running frameless Floating Context Radar HUD object.',
       inputSchema: {
         type: 'object',
         properties: {},
@@ -133,24 +133,24 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
       },
     },
     {
-      name: 'get_usage_report',
-      title: 'Get Usage Report',
+      name: 'get_telemetry_report',
+      title: 'Get Telemetry Report',
       description:
-        'Return a concise markdown and structured usage telemetry summary (token speed, context usage, cache hit rate, request counts, subagents) without opening the UI pane.',
+        'Return a concise markdown and structured telemetry summary (context fill, token speed, prompt cache hit rate, request counts, subagents) without opening the UI pane.',
       inputSchema: INPUT_SCHEMA,
     },
     {
-      name: 'refresh_usage_data',
-      title: 'Refresh Usage Data',
-      description: 'App-only tool for live polling and scope switching in the Usage Monitor UI.',
+      name: 'refresh_radar_data',
+      title: 'Refresh Radar Data',
+      description: 'App-only tool for live polling and scope switching in the Context Radar UI.',
       inputSchema: INPUT_SCHEMA,
       _meta: {
         ui: { visibility: ['app'] },
       },
     },
     {
-      name: 'save_usage_settings',
-      title: 'Save Usage Settings',
+      name: 'save_radar_settings',
+      title: 'Save Radar Settings',
       description: 'App-only tool to persist theme, sound, threshold, and floating HUD preferences.',
       inputSchema: {
         type: 'object',
@@ -163,8 +163,8 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
       },
     },
     {
-      name: 'play_usage_sound',
-      title: 'Play Usage Sound',
+      name: 'play_radar_sound',
+      title: 'Play Radar Sound',
       description: 'App-only tool to play an OS audio cue via PowerShell/afplay/aplay.',
       inputSchema: {
         type: 'object',
@@ -185,7 +185,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
   const name = request.params.name;
   const args = request.params.arguments || {};
 
-  if (name === 'open_floating_monitor') {
+  if (name === 'open_floating_radar') {
     const mode = args.mode === 'window' ? 'window' : 'widget';
     const res = await launchFloatingWindow({
       dataDir: DATA_DIR,
@@ -195,30 +195,30 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
     });
     const desc =
       res.mode === 'widget'
-        ? `Launched frameless Floating Usage Monitor HUD (${res.widgetType})${res.alwaysOnTop ? ' [Always on Top]' : ''}.`
-        : `Launched Floating Usage Monitor window in ${res.browser} (${res.url})${res.alwaysOnTop ? ' [Always on Top]' : ''}.`;
+        ? `Launched frameless Floating Context Radar HUD (${res.widgetType})${res.alwaysOnTop ? ' [Always on Top]' : ''}.`
+        : `Launched Floating Context Radar window in ${res.browser} (${res.url})${res.alwaysOnTop ? ' [Always on Top]' : ''}.`;
     return {
       content: [{ type: 'text', text: desc }],
       structuredContent: res,
     };
   }
 
-  if (name === 'close_floating_monitor') {
+  if (name === 'close_floating_radar') {
     const res = closeFloatingWidget(DATA_DIR);
     return {
       content: [
         {
           type: 'text',
           text: res.closed
-            ? 'Closed Floating Usage Monitor HUD.'
-            : 'Floating Usage Monitor HUD was not running.',
+            ? 'Closed Floating Context Radar HUD.'
+            : 'Floating Context Radar HUD was not running.',
         },
       ],
       structuredContent: res,
     };
   }
 
-  if (name === 'save_usage_settings') {
+  if (name === 'save_radar_settings') {
     const patch = args.settings && typeof args.settings === 'object' ? args.settings : args;
     const settings = saveSettings(DATA_DIR, patch);
     if (
@@ -233,12 +233,12 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
       });
     }
     return {
-      content: [{ type: 'text', text: 'Saved Usage Monitor settings.' }],
+      content: [{ type: 'text', text: 'Saved Context Radar settings.' }],
       structuredContent: { settings },
     };
   }
 
-  if (name === 'play_usage_sound') {
+  if (name === 'play_radar_sound') {
     const settings = loadSettings(DATA_DIR);
     const vol = args.volume !== undefined ? Number(args.volume) : settings.sounds.volume;
     const result = playSystemSound(args.kind || 'turn_complete', { dataDir: DATA_DIR, volume: vol });
@@ -251,9 +251,9 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
   }
 
   if (
-    name !== 'open_usage_monitor' &&
-    name !== 'get_usage_report' &&
-    name !== 'refresh_usage_data'
+    name !== 'open_context_radar' &&
+    name !== 'get_telemetry_report' &&
+    name !== 'refresh_radar_data'
   ) {
     throw new Error(`Unknown tool: ${name}`);
   }
@@ -280,7 +280,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
 
   const payload = { ...data, settings };
 
-  if (name === 'refresh_usage_data') {
+  if (name === 'refresh_radar_data') {
     return {
       content: [
         {
@@ -321,6 +321,6 @@ async function main() {
 }
 
 main().catch((err) => {
-  process.stderr.write(`usage-monitor MCP server error: ${err?.stack || err}\n`);
+  process.stderr.write(`context-radar MCP server error: ${err?.stack || err}\n`);
   process.exit(1);
 });

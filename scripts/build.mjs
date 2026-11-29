@@ -7,7 +7,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(__dirname, '..');
 const distDir = path.join(root, 'dist');
 const hooksDir = path.join(root, 'hooks');
-const skillScriptsDir = path.join(root, 'skills', 'usage-monitor', 'scripts');
+const skillScriptsDir = path.join(root, 'skills', 'context-radar', 'scripts');
 
 fs.mkdirSync(distDir, { recursive: true });
 fs.mkdirSync(hooksDir, { recursive: true });
@@ -63,10 +63,10 @@ await esbuild.build({
   target: 'node20',
 });
 
-// 4. Bundle standalone CLI helper into skills/usage-monitor/scripts/usage_report.mjs
+// 4. Bundle standalone CLI helper into skills/context-radar/scripts/radar_report.mjs
 await esbuild.build({
   entryPoints: [path.join(root, 'src', 'cli.mjs')],
-  outfile: path.join(skillScriptsDir, 'usage_report.mjs'),
+  outfile: path.join(skillScriptsDir, 'radar_report.mjs'),
   bundle: true,
   format: 'esm',
   platform: 'node',
@@ -74,5 +74,5 @@ await esbuild.build({
 });
 
 console.log(
-  'Built dist/app.html, dist/server.cjs, hooks/record_timing.mjs, and skills/usage-monitor/scripts/usage_report.mjs',
+  'Built dist/app.html, dist/server.cjs, hooks/record_timing.mjs, and skills/context-radar/scripts/radar_report.mjs',
 );

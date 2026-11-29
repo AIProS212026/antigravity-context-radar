@@ -260,9 +260,9 @@ const DEFAULT_SETTINGS: UserSettings = {
 };
 
 const standaloneCfg: StandaloneConfig | null =
-  ((window as unknown as { __UM_STANDALONE__?: StandaloneConfig }).__UM_STANDALONE__) || null;
+  ((window as unknown as { __CR_STANDALONE__?: StandaloneConfig }).__CR_STANDALONE__) || null;
 
-const app = standaloneCfg ? null : new App({ name: 'Usage Monitor', version: '1.4.1' }, {});
+const app = standaloneCfg ? null : new App({ name: 'Context Radar', version: '1.0.0' }, {});
 
 let data: UsagePayload | null = null;
 let settings: UserSettings = structuredClone(DEFAULT_SETTINGS);
@@ -424,19 +424,19 @@ async function apiFetchUsage(
     let resp: Response;
     try {
       resp = await fetch(`/api/usage?${qs.toString()}`, {
-        headers: { 'x-um-token': standaloneCfg.token },
+        headers: { 'x-cr-token': standaloneCfg.token },
       });
     } catch {
       throw new Error(
-        'Disconnected from Usage Monitor server — reopen Full Window from Antigravity.',
+        'Disconnected from Context Radar server — reopen Full Window from Antigravity.',
       );
     }
-    if (!resp.ok) throw new Error(`HTTP ${resp.status} fetching usage`);
+    if (!resp.ok) throw new Error(`HTTP ${resp.status} fetching telemetry`);
     return (await resp.json()) as UsagePayload;
   }
   if (!app) return null;
   const res = await app.callServerTool({
-    name: 'refresh_usage_data',
+    name: 'refresh_radar_data',
     arguments: {
       days,
       projectId: projFilter,
@@ -466,7 +466,7 @@ async function apiSaveSettings(
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          'x-um-token': standaloneCfg.token,
+          'x-cr-token': standaloneCfg.token,
         },
         body: JSON.stringify({ settings: patch }),
       });
@@ -476,7 +476,7 @@ async function apiSaveSettings(
       }
     } else if (app) {
       const res = await app.callServerTool({
-        name: 'save_usage_settings',
+        name: 'save_radar_settings',
         arguments: { settings: patch },
       });
       const out = res?.structuredContent as { settings?: UserSettings } | undefined;
@@ -499,13 +499,13 @@ async function apiPlaySound(kind: SoundKind, volume = settings.sounds.volume) {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          'x-um-token': standaloneCfg.token,
+          'x-cr-token': standaloneCfg.token,
         },
         body: JSON.stringify({ kind, volume }),
       });
     } else if (app) {
       await app.callServerTool({
-        name: 'play_usage_sound',
+        name: 'play_radar_sound',
         arguments: { kind, volume },
       });
     }
@@ -518,7 +518,7 @@ async function apiOpenFloating(mode: 'widget' | 'window' = 'widget') {
   if (!app) return;
   try {
     const res = await app.callServerTool({
-      name: 'open_floating_monitor',
+      name: 'open_floating_radar',
       arguments: { mode },
     });
     const out = res?.structuredContent as { mode?: string; browser?: string } | undefined;
@@ -537,7 +537,7 @@ async function apiCloseFloating() {
   if (!app) return;
   try {
     const res = await app.callServerTool({
-      name: 'close_floating_monitor',
+      name: 'close_floating_radar',
       arguments: {},
     });
     const out = res?.structuredContent as { closed?: boolean } | undefined;
@@ -558,7 +558,7 @@ async function apiTogglePin() {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        'x-um-token': standaloneCfg.token,
+        'x-cr-token': standaloneCfg.token,
       },
       body: JSON.stringify({ alwaysOnTop: next }),
     });
@@ -827,7 +827,7 @@ function renderSettingsPage(): string {
   return `
     <div class="settings-page">
       <div class="panel-title" style="margin-bottom:0">
-        <span>Usage Monitor Settings</span>
+        <span>Context Radar Settings</span>
         <div class="controls">
           <button type="button" id="btn-reset-settings" class="btn-outline btn-sm">Reset Defaults</button>
         </div>
@@ -998,12 +998,12 @@ function render() {
     </div>`;
     document.getElementById('btn-retry')?.addEventListener('click', () => {
       lastError = null;
-      bootStage = standaloneCfg ? 'Loading Usage Monitor...' : 'Connecting to Antigravity host...';
+      bootStage = standaloneCfg ? 'Loading Context Radar...' : 'Connecting to Antigravity host...';
       void init();
     });
     return;
   }
-  root.dataset.umRendered = '1';
+  root.dataset.crRendered = '1';
 
   const sel = data.selectedConversation;
   const activeMetrics = scope === 'conversation' && sel ? sel : data.summary;
@@ -1072,7 +1072,7 @@ function render() {
   root.innerHTML = `
     <div class="header">
       <div class="title-wrap">
-        <span class="title">Usage Monitor</span>
+        <span class="title">Context Radar</span>
         <span class="badge ${data.timingHookActive ? 'ok' : ''}">${data.timingHookActive ? 'Hooks Active' : 'Transcript Mode'}</span>
         ${standaloneCfg ? '<span class="badge ok">Floating</span>' : ''}
         ${inFlight ? '<span class="badge">Refreshing...</span>' : ''}
@@ -1842,7 +1842,7 @@ if (app) {
 
 async function init() {
   if (standaloneCfg) {
-    bootStage = 'Loading Usage Monitor...';
+    bootStage = 'Loading Context Radar...';
     applyUserTheme();
     render();
     await refreshData(selectedDays, selectedConvId);
@@ -1868,7 +1868,7 @@ async function init() {
       }),
     ]);
     if (timeoutId !== null) window.clearTimeout(timeoutId);
-    bootStage = 'Connected — loading usage telemetry...';
+    bootStage = 'Connected — loading Context Radar telemetry...';
     applyContextTheme(app.getHostContext());
     render();
     window.setTimeout(() => {

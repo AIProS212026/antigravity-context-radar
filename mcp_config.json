@@ -1,6 +1,6 @@
 {
   "mcpServers": {
-    "usage_monitor_mcp": {
+    "context_radar_mcp": {
       "command": "agy-node",
       "args": ["${PLUGIN_ROOT}/dist/server.cjs", "--data-dir", "${PLUGIN_DATA}"]
     }

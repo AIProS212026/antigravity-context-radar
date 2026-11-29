@@ -1,9 +1,20 @@
 {
-  "name": "antigravity-usage-monitor",
-  "version": "1.4.1",
-  "private": true,
+  "name": "context-radar",
+  "version": "1.0.0",
+  "private": false,
   "type": "module",
-  "description": "Antigravity Usage Monitor skill and plugin for token speed, context window, prompt cache efficiency, and request tracking.",
+  "license": "MIT",
+  "description": "Context Radar — Antigravity skill and plugin for real-time context window health, token generation speed (tok/s), prompt cache efficiency, request counts, subagent analytics, and active-project tracking.",
+  "keywords": [
+    "antigravity",
+    "plugin",
+    "skill",
+    "mcp-app",
+    "context-window",
+    "telemetry",
+    "prompt-cache",
+    "hud"
+  ],
   "scripts": {
     "build": "node scripts/build.mjs"
   },

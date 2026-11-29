@@ -88,7 +88,7 @@ using System;
 using System.Text;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
-public class UmWin32Top {
+public class CrWin32Top {
   public delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
   [DllImport("user32.dll")] public static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowText(IntPtr hWnd, StringBuilder lpString, int nMaxCount);
@@ -113,7 +113,7 @@ public class UmWin32Top {
       if (hudSet.Contains(pid)) {
         var sb = new StringBuilder(256);
         GetWindowText(hwnd, sb, sb.Capacity);
-        if (sb.ToString() == "Usage Monitor HUD") {
+        if (sb.ToString() == "Context Radar HUD") {
           list.Add(hwnd);
         }
       }
@@ -133,10 +133,10 @@ for ($i = 0; $i -lt ${attempts}; $i++) {
   $hudPids = @(Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" -ErrorAction SilentlyContinue |
     Where-Object { $_.CommandLine -like '*floating_widget.ps1*' -and ('${escapedDataDir}' -eq '' -or $_.CommandLine -like '*${escapedDataDir}*') } |
     ForEach-Object { [uint32]$_.ProcessId })
-  $hwnds = [UmWin32Top]::FindTargets([uint32[]]$browserPids, [uint32[]]$hudPids)
+  $hwnds = [CrWin32Top]::FindTargets([uint32[]]$browserPids, [uint32[]]$hudPids)
   if ($hwnds.Count -gt 0) {
     foreach ($h in $hwnds) {
-      [UmWin32Top]::SetWindowPos($h, [IntPtr](${flag}), 0, 0, 0, 0, 0x0013) | Out-Null
+      [CrWin32Top]::SetWindowPos($h, [IntPtr](${flag}), 0, 0, 0, 0, 0x0013) | Out-Null
     }
     break
   }
@@ -167,7 +167,7 @@ using System;
 using System.Text;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
-public class UmFocusWin {
+public class CrFocusWin {
   public delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
   [DllImport("user32.dll")] public static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowText(IntPtr hWnd, StringBuilder lpString, int nMaxCount);
@@ -197,12 +197,12 @@ $pids = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue |
   Where-Object { ($_.Name -eq 'msedge.exe' -or $_.Name -eq 'chrome.exe') -and $_.CommandLine -like '*${escapedProfile}*' } |
   ForEach-Object { [uint32]$_.ProcessId })
 if ($pids.Count -gt 0) {
-  $wins = [UmFocusWin]::FindByPids([uint32[]]$pids)
+  $wins = [CrFocusWin]::FindByPids([uint32[]]$pids)
   if ($wins.Count -gt 0) {
     foreach ($h in $wins) {
-      [UmFocusWin]::ShowWindow($h, 9) | Out-Null
-      [UmFocusWin]::SetForegroundWindow($h) | Out-Null
-      [UmFocusWin]::SetWindowPos($h, [IntPtr](${flag}), 0, 0, 0, 0, 0x0013) | Out-Null
+      [CrFocusWin]::ShowWindow($h, 9) | Out-Null
+      [CrFocusWin]::SetForegroundWindow($h) | Out-Null
+      [CrFocusWin]::SetWindowPos($h, [IntPtr](${flag}), 0, 0, 0, 0, 0x0013) | Out-Null
     }
     Write-Output "FOCUSED"
   }
@@ -411,7 +411,7 @@ export async function ensureFloatingServer({ dataDir = null, readAppHtml }) {
           return;
         }
         const settings = loadSettings(dir);
-        const bootstrap = `<script>window.__UM_STANDALONE__ = ${JSON.stringify({
+        const bootstrap = `<script>window.__CR_STANDALONE__ = ${JSON.stringify({
           token,
           alwaysOnTop: settings.floatingAlwaysOnTop,
         })};</script>`;
@@ -424,8 +424,8 @@ export async function ensureFloatingServer({ dataDir = null, readAppHtml }) {
         return;
       }
 
-      if (req.headers['x-um-token'] !== token) {
-        sendJson(res, 403, { error: 'Forbidden: missing or invalid x-um-token' });
+      if (req.headers['x-cr-token'] !== token) {
+        sendJson(res, 403, { error: 'Forbidden: missing or invalid x-cr-token' });
         return;
       }
 

@@ -1,12 +1,15 @@
 {
-  "name": "usage-monitor",
-  "displayName": "Usage Monitor",
-  "version": "1.4.1",
-  "description": "Monitor Antigravity token speed (tok/s), context window usage, prompt cache hit rate, request counts, and subagents with a dedicated Settings page, Light/Dark themes, task sound alerts, and a frameless floating HUD object.",
+  "name": "context-radar",
+  "displayName": "Context Radar",
+  "version": "1.0.0",
+  "description": "Real-time Antigravity telemetry plugin for context window fill, token generation speed (tok/s), prompt cache hit rate & resets, request counts, subagent runs, active-project auto-follow, themes, task audio cues, and a frameless floating HUD.",
+  "author": {
+    "name": "AIProS212026"
+  },
   "logo": "assets/logo.svg",
   "suggestedPrompts": [
-    "Open the floating Usage Monitor panel",
-    "Show token speed, context window usage, cache hit rate, and request count for this conversation",
-    "Summarize my Antigravity and subagent usage over the last 7 days by model"
+    "Open the floating Context Radar HUD",
+    "Show context fill, token speed, prompt cache efficiency, and request count for the active project",
+    "Get a Context Radar telemetry report across the last 7 days by model and subagent"
   ]
 }

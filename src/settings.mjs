@@ -39,7 +39,7 @@ export function resolveDataDir(dataDir = null) {
   return (
     dataDir ||
     process.env.PLUGIN_DATA ||
-    path.join(os.homedir(), '.gemini', 'antigravity', 'plugin_data', 'usage-monitor')
+    path.join(os.homedir(), '.gemini', 'antigravity', 'plugin_data', 'context-radar')
   );
 }
 

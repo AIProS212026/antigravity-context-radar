@@ -1,0 +1,27 @@
+# Changelog
+
+All notable changes to **Context Radar** will be documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [1.0.0] - 2026-11-29
+
+Renamed from early prototype `usage-monitor` (`v1.0.0`–`v1.4.1`) to **Context Radar** for initial public release.
+
+### Added
+- **Context, Cache & Speed Analytics Engine** (`src/metrics.mjs`):
+  - Per-request context fill (`input_tokens + cache_read_tokens` vs. model window), warm vs. overall prompt cache hit rates, and cache reset detection (`model_switch`, `compaction`, `ttl_or_prefix_change`).
+  - Dual-source generation throughput (`tok/s` avg/median/peak) using exact `PreInvocation` + `Stop` hook timing (`timings.jsonl`) with turn-local transcript fallback.
+- **Subagent Rollups & Breakdown** (`src/metrics.mjs`, `src/ui/app.ts`):
+  - Links `invoke_subagent` runs (`browser`, `research`, `image-generator`, `self`) to parent conversations and reports per-type stats.
+- **Active Project & Chat Auto-Follow** (`src/projects.mjs`, `src/hook_timing.mjs`):
+  - Maps workspaces and conversations via `~/.gemini/config/projects/*.json`, `ConversationService/ListConversations`, hook context (`active_context.json`), and `annotations/*.pbtxt` `last_user_view_time`.
+  - Project Scope bar (`Active Project`, `All Projects`, project picker) plus non-intrusive background polling.
+- **Interactive Dashboard & Dedicated Settings Tab** (`src/ui/app.ts`, `src/ui/template.html`):
+  - Antigravity `aux_pane` and `global` sidebar entrypoints, SVG Context/Cache and Speed charts, searchable Conversations/Subagents/Timeline tabs, and **Auto / Light / Dark** themes.
+- **Frameless Floating HUD & Task Sound Cues** (`widgets/floating_widget.ps1`, `src/floating.mjs`, `src/sound_wav.mjs`, `src/ui/sound.ts`):
+  - Single-instance draggable Windows WPF overlay (`Pill` / `Card`, configurable opacity & scope `Active Conv` / `Active Project` / `Global`, strict HUD/floating-window-only Always on Top) + standalone browser window fallback.
+  - Synthesized Web Audio and OS WAV audio cues for turn completion, errors, context thresholds, cache resets, and subagent completions.
+- **MCP Server & Standalone CLI** (`src/server.mjs`, `src/cli.mjs`):
+  - Exposes `open_context_radar`, `open_floating_radar`, `close_floating_radar`, `get_telemetry_report`, and app-only state tools alongside `radar_report.mjs`.

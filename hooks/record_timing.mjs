@@ -131,6 +131,11 @@ function matchPathToProjectId(candidatePath, catalog) {
   }
   return bestId;
 }
+function loadActiveContext(dataDir) {
+  if (!dataDir) return null;
+  const ctx = readJsonSafe(path.join(dataDir, "active_context.json"), null);
+  return ctx && typeof ctx === "object" ? ctx : null;
+}
 function saveActiveContext(dataDir, ctx) {
   if (!dataDir || !ctx || typeof ctx !== "object") return;
   try {
@@ -468,6 +473,7 @@ async function main() {
     const now = Date.now();
     const dataDir = resolveDataDir();
     fs4.mkdirSync(dataDir, { recursive: true });
+    const prev = loadActiveContext(dataDir);
     const workspacePaths = extractWorkspacePaths(payload);
     const cwd = typeof payload.cwd === "string" && payload.cwd.trim() ? payload.cwd.trim() : process.cwd();
     const envProjectId = typeof payload.projectId === "string" && payload.projectId.trim() || typeof process.env.ANTIGRAVITY_PROJECT_ID === "string" && process.env.ANTIGRAVITY_PROJECT_ID.trim() || null;
@@ -484,6 +490,8 @@ async function main() {
     }
     const primaryWorkspace = workspacePaths[0] || cwd || null;
     const convId = payload.conversationId ?? null;
+    const sameConv = Boolean(convId && prev?.conversationId === convId);
+    const modelName = typeof payload.modelName === "string" && payload.modelName.trim() || (sameConv && typeof prev?.modelName === "string" ? prev.modelName : null) || null;
     const record = {
       ts_ms: now,
       event: isStop ? "stop" : "pre_invocation",
@@ -492,17 +500,36 @@ async function main() {
       initialNumSteps: payload.initialNumSteps ?? null,
       executionNum: payload.executionNum ?? null,
       terminationReason: payload.terminationReason ?? null,
-      modelName: payload.modelName ?? null,
+      modelName,
       projectId,
       workspacePath: primaryWorkspace
     };
     fs4.appendFileSync(path4.join(dataDir, "timings.jsonl"), JSON.stringify(record) + "\n", "utf8");
+    let runState = "running";
+    let turnStartedAtMs = now;
+    let lastTurnDurationSec = sameConv && typeof prev?.lastTurnDurationSec === "number" ? prev.lastTurnDurationSec : null;
+    let lastStopReason = sameConv && typeof prev?.lastStopReason === "string" ? prev.lastStopReason : null;
+    if (isStop) {
+      runState = "idle";
+      if (sameConv && typeof prev?.turnStartedAtMs === "number") {
+        lastTurnDurationSec = Math.max(0, Math.round((now - prev.turnStartedAtMs) / 1e3 * 10) / 10);
+      }
+      turnStartedAtMs = null;
+      lastStopReason = typeof payload.terminationReason === "string" && payload.terminationReason.trim() ? payload.terminationReason.trim() : null;
+    } else if (sameConv && prev?.runState === "running" && typeof prev?.turnStartedAtMs === "number" && typeof prev?.ts_ms === "number" && now - prev.ts_ms < 10 * 60 * 1e3) {
+      turnStartedAtMs = prev.turnStartedAtMs;
+    }
     saveActiveContext(dataDir, {
       conversationId: convId,
       projectId,
       workspacePaths,
       cwd,
-      ts_ms: now
+      ts_ms: now,
+      runState,
+      turnStartedAtMs,
+      lastTurnDurationSec,
+      lastStopReason,
+      modelName
     });
     if (convId && projectId) {
       upsertConvProject(dataDir, convId, {

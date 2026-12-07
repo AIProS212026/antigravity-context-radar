@@ -282,9 +282,17 @@ async function buildHudPayload(dataDir) {
     days: settings.defaultTimeframeDays,
     projectId,
     dataDir,
+    contextWarningPct: settings.contextWarningPct,
+    contextDangerPct: settings.contextDangerPct,
   });
   const sel = data.selectedConversation;
   const projectName = data.selectedProjectName || data.activeProjectName || 'Active Project';
+  const live = data.liveState || {
+    status: 'idle',
+    elapsedSec: null,
+    lastTurnDurationSec: null,
+    activeModel: null,
+  };
 
   if (settings.floatingScope === 'conversation' && sel) {
     return {
@@ -303,6 +311,14 @@ async function buildHudPayload(dataDir) {
       contextPct: sel.currentContextPct,
       warmCacheHitRate: sel.warmCacheHitRate,
       cacheResets: sel.cacheResets,
+      lastCacheResetAt: sel.lastCacheResetAt,
+      lastCacheResetReason: sel.lastCacheResetReason,
+      requestsSinceLastCacheReset: sel.requestsSinceLastCacheReset,
+      contextBurn: sel.contextBurn,
+      runState: live.status,
+      turnElapsedSec: live.elapsedSec,
+      lastTurnDurationSec: live.lastTurnDurationSec,
+      activeModel: live.activeModel,
       timingHookActive: data.timingHookActive,
       updatedAt: data.generatedAt,
     };
@@ -328,6 +344,14 @@ async function buildHudPayload(dataDir) {
     contextPct: summary.peakContextPct,
     warmCacheHitRate: summary.warmCacheHitRate,
     cacheResets: summary.cacheResets,
+    lastCacheResetAt: summary.lastCacheResetAt,
+    lastCacheResetReason: summary.lastCacheResetReason,
+    requestsSinceLastCacheReset: summary.requestsSinceLastCacheReset,
+    contextBurn: summary.contextBurn,
+    runState: live.status,
+    turnElapsedSec: live.elapsedSec,
+    lastTurnDurationSec: live.lastTurnDurationSec,
+    activeModel: live.activeModel,
     timingHookActive: data.timingHookActive,
     updatedAt: data.generatedAt,
   };
@@ -447,6 +471,8 @@ export async function ensureFloatingServer({ dataDir = null, readAppHtml }) {
           conversationId: convId,
           projectId,
           dataDir: dir,
+          contextWarningPct: settings.contextWarningPct,
+          contextDangerPct: settings.contextDangerPct,
         });
         sendJson(res, 200, { ...data, settings });
         return;

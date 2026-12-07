@@ -26,6 +26,71 @@ type RequestRecord = {
   cacheResetReason: string | null;
 };
 
+type ContextBurn = {
+  avgTokensPerRequest: number | null;
+  avgTokensPerTurn: number | null;
+  requestsToWarning: number | null;
+  requestsToDanger: number | null;
+  turnsToWarning: number | null;
+  turnsToDanger: number | null;
+  warnPct: number;
+  dangerPct: number;
+};
+
+type ToolStat = {
+  name: string;
+  calls: number;
+  errors: number;
+  errorRate: number;
+  totalDurationSec: number;
+  avgDurationSec: number | null;
+  maxDurationSec: number | null;
+  totalArgsBytes: number;
+};
+
+type SlowToolCall = {
+  name: string;
+  label: string;
+  durationSec: number | null;
+  isError: boolean;
+  createdAt: string | null;
+  convId: string;
+  convTitle: string | null;
+};
+
+type TimeSplit = {
+  llmSec: number;
+  toolSec: number;
+  subagentSec: number;
+  totalSec: number;
+  llmPct: number;
+  toolPct: number;
+  subagentPct: number;
+};
+
+type ToolsTelemetry = {
+  summary: {
+    totalCalls: number;
+    uniqueTools: number;
+    errorCalls: number;
+    errorRate: number;
+    totalToolTimeSec: number;
+    avgToolDurationSec: number | null;
+  };
+  byTool: ToolStat[];
+  slowest: SlowToolCall[];
+  timeSplit: TimeSplit;
+};
+
+type LiveState = {
+  status: 'running' | 'idle';
+  elapsedSec: number | null;
+  turnStartedAtMs: number | null;
+  lastTurnDurationSec: number | null;
+  activeModel: string | null;
+  conversationId: string | null;
+};
+
 type ConversationSummary = {
   id: string;
   title: string;
@@ -57,12 +122,17 @@ type ConversationSummary = {
   cacheHitRate: number;
   warmCacheHitRate: number;
   cacheResets: number;
+  lastCacheResetAt: string | null;
+  lastCacheResetReason: string | null;
+  lastCacheResetReqIndex: number | null;
+  requestsSinceLastCacheReset: number | null;
   currentContextTokens: number;
   currentContextWindow: number;
   currentContextPct: number;
   peakContextTokens: number;
   peakContextWindow: number;
   peakContextPct: number;
+  contextBurn?: ContextBurn;
   models: string[];
   avgTokensPerSec: number | null;
   medianTokensPerSec: number | null;
@@ -147,6 +217,7 @@ type UsagePayload = {
   generatedAt: string;
   timeframeDays: number;
   timingHookActive: boolean;
+  liveState?: LiveState;
   activeProjectId: string | null;
   activeProjectName: string | null;
   activeConversationId: string | null;
@@ -169,9 +240,13 @@ type UsagePayload = {
     overallCacheHitRate: number;
     warmCacheHitRate: number;
     cacheResets: number;
+    lastCacheResetAt: string | null;
+    lastCacheResetReason: string | null;
+    requestsSinceLastCacheReset: number | null;
     peakContextTokens: number;
     peakContextWindow: number;
     peakContextPct: number;
+    contextBurn?: ContextBurn | null;
     avgTokensPerSec: number | null;
     medianTokensPerSec: number | null;
     peakTokensPerSec: number | null;
@@ -216,11 +291,13 @@ type UsagePayload = {
     byType: SubagentTypeBreakdown[];
     runs: ConversationSummary[];
   };
+  tools?: ToolsTelemetry;
   byModel: ModelBreakdown[];
   conversations: ConversationSummary[];
   selectedConversation:
     | (ConversationSummary & {
         childSubagents: ConversationSummary[];
+        tools?: ToolsTelemetry;
         timelineTotal: number;
         timelineTruncated: boolean;
         timeline: RequestRecord[];
@@ -262,7 +339,7 @@ const DEFAULT_SETTINGS: UserSettings = {
 const standaloneCfg: StandaloneConfig | null =
   ((window as unknown as { __CR_STANDALONE__?: StandaloneConfig }).__CR_STANDALONE__) || null;
 
-const app = standaloneCfg ? null : new App({ name: 'Context Radar', version: '1.0.0' }, {});
+const app = standaloneCfg ? null : new App({ name: 'Context Radar', version: '1.1.0' }, {});
 
 let data: UsagePayload | null = null;
 let settings: UserSettings = structuredClone(DEFAULT_SETTINGS);
@@ -270,7 +347,7 @@ let settingsInitialized = false;
 let hostContextCache: ReturnType<App['getHostContext']> | undefined;
 
 let scope: 'global' | 'conversation' = 'global';
-let activeTab: 'overview' | 'subagents' | 'conversations' | 'timeline' | 'settings' = 'overview';
+let activeTab: 'overview' | 'tools' | 'subagents' | 'conversations' | 'timeline' | 'settings' = 'overview';
 let selectedDays = 7;
 let selectedConvId: string | null = null;
 let projectFilter: string = 'active';
@@ -280,6 +357,7 @@ let lastFetchAtMs = 0;
 let lastTrackedProjectId: string | null = null;
 let searchQuery = '';
 let subagentSearchQuery = '';
+let toolSearchQuery = '';
 let includeSubagentsInConvTab = false;
 let autoRefresh = false;
 let autoTimer: number | null = null;
@@ -350,6 +428,59 @@ function fmtTime(iso: string | null): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return '—';
   return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+}
+
+function fmtRelativeAge(iso: string | null | undefined): string {
+  if (!iso) return '—';
+  const ms = Date.parse(iso);
+  if (Number.isNaN(ms)) return '—';
+  const sec = Math.max(0, Math.round((Date.now() - ms) / 1000));
+  if (sec < 60) return 'just now';
+  const min = Math.floor(sec / 60);
+  if (min < 60) return `${min}m ago`;
+  const hr = Math.floor(min / 60);
+  if (hr < 24) return `${hr}h ago`;
+  return `${Math.floor(hr / 24)}d ago`;
+}
+
+function fmtResetReason(reason: string | null | undefined): string {
+  if (reason === 'compaction') return 'compact';
+  if (reason === 'model_switch') return 'model switch';
+  if (reason === 'ttl_or_prefix_change') return 'TTL/prefix';
+  return reason || '';
+}
+
+function fmtSec(sec: number | null | undefined): string {
+  if (sec === null || sec === undefined || !Number.isFinite(sec)) return '—';
+  if (sec < 60) return `${sec.toFixed(1).replace(/\.0$/, '')}s`;
+  const m = Math.floor(sec / 60);
+  const rem = Math.round(sec % 60);
+  return `${m}m ${rem}s`;
+}
+
+function renderTimeSplitPanel(split: TimeSplit | undefined, compactHeading = false): string {
+  if (!split || split.totalSec <= 0) {
+    return compactHeading
+      ? ''
+      : '<div class="panel"><div class="panel-title"><span>Turn Time Split</span></div><div class="empty">No turn timing samples recorded in this scope yet.</div></div>';
+  }
+  return `
+    <div class="panel">
+      <div class="panel-title">
+        <span>Turn Time Split (${fmtSec(split.totalSec)} total)</span>
+        <div class="legend">
+          <span><span class="dot" style="background:#38bdf8"></span>LLM ${split.llmPct}% (${fmtSec(split.llmSec)})</span>
+          <span><span class="dot" style="background:#f59e0b"></span>Tools ${split.toolPct}% (${fmtSec(split.toolSec)})</span>
+          ${split.subagentSec > 0 ? `<span><span class="dot" style="background:#10b981"></span>Subagents ${split.subagentPct}% (${fmtSec(split.subagentSec)})</span>` : ''}
+        </div>
+      </div>
+      <div class="split-bar" role="img" aria-label="Wall-clock time split between LLM generation, tools, and subagents">
+        ${split.llmPct > 0 ? `<div class="split-seg" style="width:${split.llmPct}%;background:#38bdf8" title="LLM Generation: ${split.llmPct}% (${fmtSec(split.llmSec)})"></div>` : ''}
+        ${split.toolPct > 0 ? `<div class="split-seg" style="width:${split.toolPct}%;background:#f59e0b" title="Tool Execution: ${split.toolPct}% (${fmtSec(split.toolSec)})"></div>` : ''}
+        ${split.subagentPct > 0 ? `<div class="split-seg" style="width:${split.subagentPct}%;background:#10b981" title="Subagents: ${split.subagentPct}% (${fmtSec(split.subagentSec)})"></div>` : ''}
+      </div>
+    </div>
+  `;
 }
 
 function applyUserTheme() {
@@ -1066,6 +1197,65 @@ function render() {
   const mainConvCount =
     data.summary.mainConversations ?? data.conversations.filter((c) => !c.isSubagent).length;
 
+  const emptyTools: ToolsTelemetry = {
+    summary: {
+      totalCalls: 0,
+      uniqueTools: 0,
+      errorCalls: 0,
+      errorRate: 0,
+      totalToolTimeSec: 0,
+      avgToolDurationSec: null,
+    },
+    byTool: [],
+    slowest: [],
+    timeSplit: {
+      llmSec: 0,
+      toolSec: 0,
+      subagentSec: 0,
+      totalSec: 0,
+      llmPct: 0,
+      toolPct: 0,
+      subagentPct: 0,
+    },
+  };
+  const activeTools = (scope === 'conversation' && sel?.tools) ? sel.tools : (data.tools || emptyTools);
+  const filteredTools = activeTools.byTool.filter((t) => {
+    if (!toolSearchQuery.trim()) return true;
+    return t.name.toLowerCase().includes(toolSearchQuery.toLowerCase());
+  });
+
+  const live = data.liveState;
+  const liveBadgeHtml =
+    live?.status === 'running'
+      ? `<span class="badge ok"><span class="live-dot"></span>Running${live.elapsedSec !== null ? ` · ${live.elapsedSec}s` : ''}</span>`
+      : `<span class="badge">Idle${live?.lastTurnDurationSec !== null && live?.lastTurnDurationSec !== undefined ? ` · ${fmtSec(live.lastTurnDurationSec)}` : ''}</span>`;
+  const activeModelHtml = live?.activeModel
+    ? `<span class="badge mono">${esc(live.activeModel)}</span>`
+    : '';
+
+  const ctxBurn = (scope === 'conversation' && sel ? sel.contextBurn : data.summary.contextBurn) || null;
+  let burnLine = '';
+  if (ctxBurn) {
+    if (ctxPct >= ctxBurn.dangerPct) {
+      burnLine = `Above ${ctxBurn.dangerPct}% danger threshold`;
+    } else if (ctxBurn.turnsToDanger !== null) {
+      burnLine = `${ctxBurn.avgTokensPerTurn ? `+${fmtTok(ctxBurn.avgTokensPerTurn)}/turn · ` : ''}~${ctxBurn.turnsToDanger} turns to ${ctxBurn.dangerPct}%`;
+    } else if (ctxBurn.avgTokensPerTurn !== null && ctxBurn.avgTokensPerTurn > 0) {
+      burnLine = `+${fmtTok(ctxBurn.avgTokensPerTurn)}/turn`;
+    }
+  }
+
+  const lastResetAt = scope === 'conversation' && sel ? sel.lastCacheResetAt : data.summary.lastCacheResetAt;
+  const lastResetReason =
+    scope === 'conversation' && sel ? sel.lastCacheResetReason : data.summary.lastCacheResetReason;
+  const reqsSinceReset =
+    scope === 'conversation' && sel
+      ? sel.requestsSinceLastCacheReset
+      : data.summary.requestsSinceLastCacheReset;
+  const lastResetLine = lastResetAt
+    ? `Last reset: ${fmtRelativeAge(lastResetAt)}${lastResetReason ? ` · ${fmtResetReason(lastResetReason)}` : ''}${reqsSinceReset !== null && reqsSinceReset !== undefined ? ` (${reqsSinceReset} req ago)` : ''}`
+    : 'No resets recorded';
+
   const themeLabel =
     settings.theme === 'auto' ? 'Auto' : settings.theme === 'light' ? 'Light' : 'Dark';
 
@@ -1074,6 +1264,8 @@ function render() {
       <div class="title-wrap">
         <span class="title">Context Radar</span>
         <span class="badge ${data.timingHookActive ? 'ok' : ''}">${data.timingHookActive ? 'Hooks Active' : 'Transcript Mode'}</span>
+        ${liveBadgeHtml}
+        ${activeModelHtml}
         ${standaloneCfg ? '<span class="badge ok">Floating</span>' : ''}
         ${inFlight ? '<span class="badge">Refreshing...</span>' : ''}
         ${statusNotice ? `<span class="badge ok">${esc(statusNotice)}</span>` : ''}
@@ -1177,13 +1369,14 @@ function render() {
         <div class="card-label"><span>${scope === 'conversation' ? 'Current Context' : 'Peak Context'}</span><span class="badge ${ctxBadgeCls}">${ctxPct}%</span></div>
         <div class="card-value">${fmtTok(ctxUsed)} <span style="font-size:13px;font-weight:500;color:var(--text-secondary)">/ ${fmtTok(ctxWin)}</span></div>
         <div class="progress-track"><div class="progress-fill" style="width:${Math.min(100, ctxPct)}%;background:${ctxBarColor}"></div></div>
-        <div class="card-sub">${scope === 'conversation' && sel ? `Peak: ${fmtTok(sel.peakContextTokens)} (${sel.peakContextPct}%)` : `Output total: ${fmtTok(activeMetrics.outputTokens)} tok`}</div>
+        <div class="card-sub">${burnLine ? esc(burnLine) : scope === 'conversation' && sel ? `Peak: ${fmtTok(sel.peakContextTokens)} (${sel.peakContextPct}%)` : `Output total: ${fmtTok(activeMetrics.outputTokens)} tok`}</div>
       </div>
 
       <div class="card">
         <div class="card-label"><span>Cache Efficiency</span><span class="badge ${activeMetrics.cacheResets > 0 ? 'warn' : 'ok'}">${activeMetrics.cacheResets} resets</span></div>
         <div class="card-value">${fmtPct(activeMetrics.warmCacheHitRate)} <span style="font-size:13px;font-weight:500;color:var(--text-secondary)">warm</span></div>
         <div class="card-sub">Overall: ${fmtPct(cacheOverall)} &middot; ${fmtTok(activeMetrics.cacheReadTokens)} cached / ${fmtTok(activeMetrics.uncachedInputTokens)} fresh</div>
+        <div class="card-sub" style="color:var(--text-tertiary)">${esc(lastResetLine)}</div>
       </div>
 
       <div class="card">
@@ -1197,6 +1390,7 @@ function render() {
 
     <div class="tabs">
       <button type="button" data-tab="overview" class="${activeTab === 'overview' ? 'active' : ''}">Overview</button>
+      <button type="button" data-tab="tools" class="${activeTab === 'tools' ? 'active' : ''}">Tools (${fmtNum(activeTools.summary.totalCalls)})</button>
       <button type="button" data-tab="subagents" class="${activeTab === 'subagents' ? 'active' : ''}">Subagents (${data.summary.subagentRuns ?? subRuns.length})</button>
       <button type="button" data-tab="conversations" class="${activeTab === 'conversations' ? 'active' : ''}">Conversations (${includeSubagentsInConvTab ? data.conversations.length : mainConvCount})</button>
       <button type="button" data-tab="timeline" class="${activeTab === 'timeline' ? 'active' : ''}">Timeline (${sel ? sel.timelineTotal : 0})</button>
@@ -1275,6 +1469,8 @@ function render() {
           : ''
       }
 
+      ${renderTimeSplitPanel(activeTools.timeSplit, true)}
+
       <div class="panel">
         <div class="panel-title"><span>Model Breakdown</span></div>
         <div class="table-wrap">
@@ -1309,6 +1505,95 @@ function render() {
                       )
                       .join('')
                   : '<tr><td colspan="8" class="empty">No model calls recorded in this window.</td></tr>'
+              }
+            </tbody>
+          </table>
+        </div>
+      </div>
+    `
+        : ''
+    }
+
+    ${
+      activeTab === 'tools'
+        ? `
+      ${renderTimeSplitPanel(activeTools.timeSplit, false)}
+
+      <div class="panel">
+        <div class="panel-title">
+          <span>Tool Call Profiler (${fmtNum(activeTools.summary.totalCalls)} calls across ${activeTools.summary.uniqueTools} tools)</span>
+          <div class="controls">
+            <span class="badge ${activeTools.summary.errorCalls > 0 ? 'warn' : 'ok'}">${fmtNum(activeTools.summary.errorCalls)} errors (${fmtPct(activeTools.summary.errorRate)})</span>
+            <span class="badge">${activeTools.summary.avgToolDurationSec !== null ? `${activeTools.summary.avgToolDurationSec}s avg` : 'no timings'}</span>
+            <input type="search" id="tool-search" placeholder="Filter by tool name..." value="${esc(toolSearchQuery)}" />
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Tool</th>
+                <th class="num">Calls</th>
+                <th class="num">Errors</th>
+                <th class="num">Err %</th>
+                <th class="num">Avg</th>
+                <th class="num">Max</th>
+                <th class="num">Total Time</th>
+                <th class="num">Args Size</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${
+                filteredTools.length
+                  ? filteredTools
+                      .map(
+                        (t) => `<tr>
+                    <td class="mono">${esc(t.name)}</td>
+                    <td class="num">${fmtNum(t.calls)}</td>
+                    <td class="num">${t.errors > 0 ? `<span class="badge warn">${fmtNum(t.errors)}</span>` : '0'}</td>
+                    <td class="num">${fmtPct(t.errorRate)}</td>
+                    <td class="num">${t.avgDurationSec !== null ? `${t.avgDurationSec}s` : '—'}</td>
+                    <td class="num">${t.maxDurationSec !== null ? `${t.maxDurationSec}s` : '—'}</td>
+                    <td class="num">${fmtSec(t.totalDurationSec)}</td>
+                    <td class="num">${fmtTok(t.totalArgsBytes)} B</td>
+                  </tr>`,
+                      )
+                      .join('')
+                  : '<tr><td colspan="8" class="empty">No matching tool calls in this scope.</td></tr>'
+              }
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-title"><span>Slowest / Errored Tool Calls (Top 15)</span></div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Tool</th>
+                <th>Target / Command</th>
+                <th class="num">Duration</th>
+                <th>Status</th>
+                <th>Time</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${
+                activeTools.slowest.length
+                  ? activeTools.slowest
+                      .map(
+                        (s) => `<tr class="clickable" data-conv-id="${esc(s.convId)}">
+                    <td class="mono">${esc(s.name)}</td>
+                    <td style="max-width:340px;overflow:hidden;text-overflow:ellipsis">${esc(s.label || s.convTitle || s.convId.slice(0, 8))}</td>
+                    <td class="num">${s.durationSec !== null ? `${s.durationSec}s` : '—'}</td>
+                    <td>${s.isError ? '<span class="badge danger">error</span>' : '<span class="badge ok">ok</span>'}</td>
+                    <td>${fmtTime(s.createdAt)}</td>
+                  </tr>`,
+                      )
+                      .join('')
+                  : '<tr><td colspan="5" class="empty">No slow (&ge;0.5s) or failed tool calls recorded.</td></tr>'
               }
             </tbody>
           </table>
@@ -1580,6 +1865,7 @@ function render() {
       const t = btn.dataset.tab;
       if (
         t === 'overview' ||
+        t === 'tools' ||
         t === 'subagents' ||
         t === 'conversations' ||
         t === 'timeline' ||
@@ -1798,6 +2084,20 @@ function render() {
       const pos = subSearchInput.selectionStart ?? subagentSearchQuery.length;
       render();
       const restored = document.getElementById('sub-search') as HTMLInputElement | null;
+      if (restored) {
+        restored.focus();
+        restored.setSelectionRange(pos, pos);
+      }
+    });
+  }
+
+  const toolSearchInput = document.getElementById('tool-search') as HTMLInputElement | null;
+  if (toolSearchInput) {
+    toolSearchInput.addEventListener('input', () => {
+      toolSearchQuery = toolSearchInput.value;
+      const pos = toolSearchInput.selectionStart ?? toolSearchQuery.length;
+      render();
+      const restored = document.getElementById('tool-search') as HTMLInputElement | null;
       if (restored) {
         restored.focus();
         restored.setSelectionRange(pos, pos);

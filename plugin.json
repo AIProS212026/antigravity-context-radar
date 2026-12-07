@@ -1,8 +1,8 @@
 {
   "name": "context-radar",
   "displayName": "Antigravity Context Radar",
-  "version": "1.0.0",
-  "description": "Real-time Antigravity telemetry plugin for context window fill, token generation speed (tok/s), prompt cache hit rate & resets, request counts, subagent runs, active-project auto-follow, themes, task audio cues, and a frameless floating HUD.",
+  "version": "1.1.0",
+  "description": "Real-time Antigravity telemetry plugin for context window fill & compaction runway, token speed (tok/s), prompt cache hit rate & last reset tracking, tool-call profiling & turn time split, live run state, subagents, themes, sound cues, and a frameless floating HUD.",
   "author": {
     "name": "AIProS212026"
   },

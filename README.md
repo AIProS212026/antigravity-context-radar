@@ -13,10 +13,11 @@
 ## What Context Radar Tracks (and What It Doesn't)
 
 - **Tracked locally from Antigravity logs & hooks:**
-  - **Context Window Fill:** Current and peak prompt context (`input_tokens + cache_read_tokens`) vs. estimated model window (`1M` for Gemini models, `200k` for Claude / GPT / `o1`–`o4`), with configurable Warning & Danger thresholds.
+  - **Context Window Fill & Burn Runway:** Current and peak prompt context (`input_tokens + cache_read_tokens`) vs. estimated model window (`1M` for Gemini models, `200k` for Claude / GPT / `o1`–`o4`), plus active burn rate (`+/turn`) and estimated turns before Warning/Danger thresholds.
   - **Token Speed (`tok/s`):** Exact generation throughput from `PreInvocation` + `Stop` hooks (`timings.jsonl`), plus turn-local transcript fallback estimates (`avg`, `median`, `peak`).
-  - **Prompt Cache Efficiency:** **Warm Cache Hit Rate** (excluding turn `#1` cold start), **Overall Hit Rate**, and automatic **Cache Reset** detection (`model_switch`, `compaction`, `ttl_or_prefix_change`).
-  - **Requests & Subagent Rollups:** Model calls (`PLANNER_RESPONSE`), compactions (`CHECKPOINT`), user turns, tool calls, and nested `invoke_subagent` runs linked back to their parent conversation.
+  - **Prompt Cache Efficiency & Reset Age:** **Warm Cache Hit Rate** (excluding turn `#1` cold start), **Overall Hit Rate**, automatic **Cache Reset** detection (`model_switch`, `compaction`, `ttl_or_prefix_change`), and live relative **Last Reset** age on both the dashboard and Floating HUD.
+  - **Tool Call Profiler & Turn Time Split:** Per-tool call counts, error rates, slowest/errored calls, and a wall-clock **Turn Time Split** bar across LLM generation, tool execution, and subagents.
+  - **Live Turn State, Requests & Subagents:** Real-time `Running`/`Idle` indicator with active model & turn timer, model calls (`PLANNER_RESPONSE`), compactions (`CHECKPOINT`), user turns, tool calls, and nested `invoke_subagent` rollups.
   - **Active Project Auto-Follow:** Automatically detects and follows the active workspace project and conversation across `~/.gemini/config/projects/*.json`, hook context, and `annotations/*.pbtxt` (`last_user_view_time`).
 - **Not tracked (intentional):**
   - Antigravity **server-side subscription quotas**, rate-limit buckets, or billing reset timers are not exposed locally by Antigravity and are never fabricated.

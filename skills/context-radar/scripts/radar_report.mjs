@@ -1,5 +1,5 @@
 // src/metrics.mjs
-import fs2 from "node:fs";
+import fs3 from "node:fs";
 import os3 from "node:os";
 import path3 from "node:path";
 
@@ -165,10 +165,105 @@ function extractWorkspacePathsFromSteps(steps) {
 }
 
 // src/settings.mjs
+import fs2 from "node:fs";
 import os2 from "node:os";
 import path2 from "node:path";
+var DEFAULT_SETTINGS = {
+  theme: "auto",
+  projectScope: "active",
+  autoFollowProject: true,
+  autoRefreshEnabled: false,
+  autoRefreshSeconds: 5,
+  defaultTimeframeDays: 7,
+  compactMode: false,
+  showSubagentsInConversations: false,
+  contextWarningPct: 70,
+  contextDangerPct: 85,
+  floatingAlwaysOnTop: true,
+  floatingMode: "pill",
+  floatingOpacity: 0.94,
+  floatingScope: "conversation",
+  sounds: {
+    enabled: true,
+    volume: 0.6,
+    onTurnComplete: true,
+    onError: true,
+    onContextThreshold: true,
+    onCacheReset: true,
+    onSubagentComplete: true
+  }
+};
+var VALID_THEMES = /* @__PURE__ */ new Set(["auto", "light", "dark"]);
+var VALID_PROJECT_SCOPES = /* @__PURE__ */ new Set(["active", "all"]);
+var VALID_REFRESH_SECS = /* @__PURE__ */ new Set([3, 5, 10, 30]);
+var VALID_TIMEFRAMES = /* @__PURE__ */ new Set([1, 7, 30, 0]);
+var VALID_FLOATING_MODES = /* @__PURE__ */ new Set(["pill", "card"]);
+var VALID_FLOATING_SCOPES = /* @__PURE__ */ new Set(["conversation", "project", "global"]);
 function resolveDataDir(dataDir = null) {
   return dataDir || process.env.PLUGIN_DATA || path2.join(os2.homedir(), ".gemini", "antigravity", "plugin_data", "context-radar");
+}
+function clamp(n, min, max, fallback) {
+  const num = Number(n);
+  if (!Number.isFinite(num)) return fallback;
+  return Math.min(max, Math.max(min, num));
+}
+function normalizeSettings(raw = {}) {
+  const src = raw && typeof raw === "object" ? raw : {};
+  const rawSounds = src.sounds && typeof src.sounds === "object" ? src.sounds : {};
+  const theme = VALID_THEMES.has(src.theme) ? src.theme : DEFAULT_SETTINGS.theme;
+  const projectScope = VALID_PROJECT_SCOPES.has(src.projectScope) ? src.projectScope : DEFAULT_SETTINGS.projectScope;
+  const autoFollowProject = typeof src.autoFollowProject === "boolean" ? src.autoFollowProject : DEFAULT_SETTINGS.autoFollowProject;
+  const autoRefreshSeconds = VALID_REFRESH_SECS.has(Number(src.autoRefreshSeconds)) ? Number(src.autoRefreshSeconds) : DEFAULT_SETTINGS.autoRefreshSeconds;
+  const defaultTimeframeDays = VALID_TIMEFRAMES.has(Number(src.defaultTimeframeDays)) ? Number(src.defaultTimeframeDays) : DEFAULT_SETTINGS.defaultTimeframeDays;
+  const contextWarningPct = Math.round(
+    clamp(src.contextWarningPct, 10, 95, DEFAULT_SETTINGS.contextWarningPct)
+  );
+  const minDanger = Math.min(100, contextWarningPct + 5);
+  const contextDangerPct = Math.round(
+    clamp(src.contextDangerPct, minDanger, 100, Math.max(minDanger, DEFAULT_SETTINGS.contextDangerPct))
+  );
+  const floatingMode = VALID_FLOATING_MODES.has(src.floatingMode) ? src.floatingMode : DEFAULT_SETTINGS.floatingMode;
+  const floatingScope = VALID_FLOATING_SCOPES.has(src.floatingScope) ? src.floatingScope : DEFAULT_SETTINGS.floatingScope;
+  const floatingOpacity = Math.round(clamp(src.floatingOpacity, 0.35, 1, DEFAULT_SETTINGS.floatingOpacity) * 100) / 100;
+  const vol = clamp(rawSounds.volume, 0, 1, DEFAULT_SETTINGS.sounds.volume);
+  return {
+    theme,
+    projectScope,
+    autoFollowProject,
+    autoRefreshEnabled: typeof src.autoRefreshEnabled === "boolean" ? src.autoRefreshEnabled : DEFAULT_SETTINGS.autoRefreshEnabled,
+    autoRefreshSeconds,
+    defaultTimeframeDays,
+    compactMode: typeof src.compactMode === "boolean" ? src.compactMode : DEFAULT_SETTINGS.compactMode,
+    showSubagentsInConversations: typeof src.showSubagentsInConversations === "boolean" ? src.showSubagentsInConversations : DEFAULT_SETTINGS.showSubagentsInConversations,
+    contextWarningPct,
+    contextDangerPct,
+    floatingAlwaysOnTop: typeof src.floatingAlwaysOnTop === "boolean" ? src.floatingAlwaysOnTop : DEFAULT_SETTINGS.floatingAlwaysOnTop,
+    floatingMode,
+    floatingOpacity,
+    floatingScope,
+    sounds: {
+      enabled: typeof rawSounds.enabled === "boolean" ? rawSounds.enabled : DEFAULT_SETTINGS.sounds.enabled,
+      volume: Math.round(vol * 100) / 100,
+      onTurnComplete: typeof rawSounds.onTurnComplete === "boolean" ? rawSounds.onTurnComplete : DEFAULT_SETTINGS.sounds.onTurnComplete,
+      onError: typeof rawSounds.onError === "boolean" ? rawSounds.onError : DEFAULT_SETTINGS.sounds.onError,
+      onContextThreshold: typeof rawSounds.onContextThreshold === "boolean" ? rawSounds.onContextThreshold : DEFAULT_SETTINGS.sounds.onContextThreshold,
+      onCacheReset: typeof rawSounds.onCacheReset === "boolean" ? rawSounds.onCacheReset : DEFAULT_SETTINGS.sounds.onCacheReset,
+      onSubagentComplete: typeof rawSounds.onSubagentComplete === "boolean" ? rawSounds.onSubagentComplete : DEFAULT_SETTINGS.sounds.onSubagentComplete
+    }
+  };
+}
+function loadSettings(dataDir = null) {
+  const dir = resolveDataDir(dataDir);
+  const file = path2.join(dir, "settings.json");
+  if (!fs2.existsSync(file)) {
+    return normalizeSettings(DEFAULT_SETTINGS);
+  }
+  try {
+    const raw = JSON.parse(fs2.readFileSync(file, "utf8"));
+    return normalizeSettings(raw);
+  } catch {
+    return normalizeSettings(DEFAULT_SETTINGS);
+  }
 }
 
 // src/metrics.mjs
@@ -192,7 +287,7 @@ function getBrainAndAnnotationDirs() {
   return ["antigravity", "antigravity-cli", "antigravity-ide"].map((prod) => ({
     brainDir: path3.join(geminiDir, prod, "brain"),
     annotationsDir: path3.join(geminiDir, prod, "annotations")
-  })).filter((entry) => fs2.existsSync(entry.brainDir));
+  })).filter((entry) => fs3.existsSync(entry.brainDir));
 }
 function parseAnnotationContent(content) {
   const m = content.match(/title:\s*"((?:[^"\\]|\\.)*)"/);
@@ -213,9 +308,9 @@ function parseAnnotationContent(content) {
 function readAnnotationInfo(annotationsDirs, convId) {
   for (const dir of annotationsDirs) {
     const file = path3.join(dir, `${convId}.pbtxt`);
-    if (!fs2.existsSync(file)) continue;
+    if (!fs3.existsSync(file)) continue;
     try {
-      const content = fs2.readFileSync(file, "utf8");
+      const content = fs3.readFileSync(file, "utf8");
       const { title, lastViewedAtMs } = parseAnnotationContent(content);
       return { exists: true, title, lastViewedAtMs };
     } catch {
@@ -227,10 +322,10 @@ function readAnnotationInfo(annotationsDirs, convId) {
 function scanAllAnnotationsForActiveView(annotationsDirs) {
   const byConv = /* @__PURE__ */ new Map();
   for (const dir of annotationsDirs) {
-    if (!fs2.existsSync(dir)) continue;
+    if (!fs3.existsSync(dir)) continue;
     let entries;
     try {
-      entries = fs2.readdirSync(dir, { withFileTypes: true });
+      entries = fs3.readdirSync(dir, { withFileTypes: true });
     } catch {
       continue;
     }
@@ -238,7 +333,7 @@ function scanAllAnnotationsForActiveView(annotationsDirs) {
       if (!ent.isFile() || !ent.name.endsWith(".pbtxt")) continue;
       const convId = ent.name.slice(0, -".pbtxt".length);
       try {
-        const content = fs2.readFileSync(path3.join(dir, ent.name), "utf8");
+        const content = fs3.readFileSync(path3.join(dir, ent.name), "utf8");
         const { title, lastViewedAtMs } = parseAnnotationContent(content);
         if (lastViewedAtMs === null) continue;
         const prev = byConv.get(convId);
@@ -290,7 +385,7 @@ function extractSubagentLinks(allTranscripts) {
   for (const { convId, transcriptPath } of allTranscripts.values()) {
     let raw = "";
     try {
-      raw = fs2.readFileSync(transcriptPath, "utf8");
+      raw = fs3.readFileSync(transcriptPath, "utf8");
     } catch {
       continue;
     }
@@ -387,10 +482,10 @@ function loadTimingsMap(dataDir) {
   const byConv = /* @__PURE__ */ new Map();
   let totalEntries = 0;
   for (const file of candidates) {
-    if (!fs2.existsSync(file)) continue;
+    if (!fs3.existsSync(file)) continue;
     let text = "";
     try {
-      text = fs2.readFileSync(file, "utf8");
+      text = fs3.readFileSync(file, "utf8");
     } catch {
       continue;
     }
@@ -447,7 +542,7 @@ function round4(n) {
   return Math.round(n * 1e4) / 1e4;
 }
 function parseTranscriptSteps(filePath) {
-  const raw = fs2.readFileSync(filePath, "utf8");
+  const raw = fs3.readFileSync(filePath, "utf8");
   const steps = [];
   for (const line of raw.split(/\r?\n/)) {
     if (!line.trim()) continue;
@@ -484,7 +579,254 @@ function findFollowingStopEvent(stopEvents, startMs, maxBoundaryMs) {
   }
   return null;
 }
-function analyzeConversation(convId, filePath, mtimeMs, annotationsDirs, timingsBucket, subagentLinks) {
+function clipStr(str, maxLen = 55) {
+  const clean = String(str || "").replace(/\s+/g, " ").trim();
+  if (!clean) return "";
+  return clean.length > maxLen ? `${clean.slice(0, maxLen - 3)}...` : clean;
+}
+function normalizeToolName(tc) {
+  const rawName = String(tc?.name || "unknown").trim() || "unknown";
+  if (rawName === "call_mcp_tool") {
+    const tool = parseArgString(tc?.args?.ToolName);
+    return tool ? `mcp:${tool}` : "call_mcp_tool";
+  }
+  return rawName;
+}
+function extractToolTargetLabel(toolName, args) {
+  if (!args || typeof args !== "object") return "";
+  const summary = parseArgString(args.toolSummary);
+  if (summary) return clipStr(summary, 55);
+  if (toolName === "run_command" && args.CommandLine) {
+    const firstLine = String(args.CommandLine).split(/\r?\n/).find((l) => l.trim()) || "";
+    if (firstLine) return clipStr(firstLine, 55);
+  }
+  if (args.Path) {
+    const p = parseArgString(args.Path);
+    if (p) return clipStr(path3.basename(p) || p, 55);
+  }
+  if (args.ToolName) {
+    const srv = parseArgString(args.ServerName);
+    const tn = parseArgString(args.ToolName);
+    const combined = [srv, tn].filter(Boolean).join("/");
+    if (combined) return clipStr(combined, 55);
+  }
+  if (args.Role) {
+    const r = parseArgString(args.Role);
+    if (r) return clipStr(r, 55);
+  }
+  if (args.query) {
+    const q = parseArgString(args.query);
+    if (q) return clipStr(q, 55);
+  }
+  return "";
+}
+function estimateArgsBytes(args) {
+  if (!args || typeof args !== "object") return 0;
+  try {
+    return JSON.stringify(args).length;
+  } catch {
+    return 0;
+  }
+}
+function parseGenericDuration(content) {
+  if (typeof content !== "string" || !content) {
+    return { createdMs: null, completedMs: null, durationSec: null };
+  }
+  const m = content.match(/Created At:\s*([^\r\n]+)\r?\nCompleted At:\s*([^\r\n]+)/);
+  if (!m) return { createdMs: null, completedMs: null, durationSec: null };
+  const createdMs = Date.parse(m[1].trim());
+  const completedMs = Date.parse(m[2].trim());
+  if (!Number.isFinite(createdMs) || !Number.isFinite(completedMs) || completedMs < createdMs) {
+    return { createdMs: null, completedMs: null, durationSec: null };
+  }
+  const durationSec = Math.min(600, Math.max(0, (completedMs - createdMs) / 1e3));
+  return { createdMs, completedMs, durationSec };
+}
+function detectToolError(toolName, genericStep) {
+  if (!genericStep) return false;
+  if (genericStep.status === "ERROR") return true;
+  const content = typeof genericStep.content === "string" ? genericStep.content : "";
+  if (!content) return false;
+  if (toolName === "run_command") {
+    return /Command exited with code [1-9]\d*/.test(content);
+  }
+  if (toolName === "read_file") {
+    const head2 = content.split(/Showing lines /i)[0];
+    return /\b(Error reading file|File does not exist|ENOENT|Permission denied|EACCES)\b/i.test(head2);
+  }
+  const head = content.slice(0, 600);
+  return /^(?:Error:|Tool execution failed|Failed to |Exception:)/im.test(head);
+}
+function buildTimeSplit(llmSec, toolSec, subagentSec) {
+  const llm = round1(Math.max(0, llmSec || 0));
+  const tool = round1(Math.max(0, toolSec || 0));
+  const sub = round1(Math.max(0, subagentSec || 0));
+  const totalSec = round1(llm + tool + sub);
+  if (totalSec <= 0) {
+    return {
+      llmSec: 0,
+      toolSec: 0,
+      subagentSec: 0,
+      totalSec: 0,
+      llmPct: 0,
+      toolPct: 0,
+      subagentPct: 0
+    };
+  }
+  const llmPct = round1(llm / totalSec * 100);
+  const toolPct = round1(tool / totalSec * 100);
+  const subagentPct = Math.max(0, round1(100 - llmPct - toolPct));
+  return {
+    llmSec: llm,
+    toolSec: tool,
+    subagentSec: sub,
+    totalSec,
+    llmPct,
+    toolPct,
+    subagentPct
+  };
+}
+function mergeToolMaps(targetMap, sourceMap) {
+  if (!sourceMap) return;
+  for (const [name, src] of sourceMap.entries()) {
+    let dst = targetMap.get(name);
+    if (!dst) {
+      dst = {
+        name,
+        calls: 0,
+        errors: 0,
+        totalDurationSec: 0,
+        durationSamples: 0,
+        maxDurationSec: 0,
+        totalArgsBytes: 0
+      };
+      targetMap.set(name, dst);
+    }
+    dst.calls += src.calls;
+    dst.errors += src.errors;
+    dst.totalDurationSec += src.totalDurationSec;
+    dst.durationSamples += src.durationSamples;
+    if (src.maxDurationSec > dst.maxDurationSec) dst.maxDurationSec = src.maxDurationSec;
+    dst.totalArgsBytes += src.totalArgsBytes;
+  }
+}
+function buildToolsPayload(toolMap, slowList, timeSplit) {
+  let totalCalls = 0;
+  let errorCalls = 0;
+  let totalToolTimeSec = 0;
+  let timedCalls = 0;
+  const byToolAll = [];
+  for (const t of toolMap.values()) {
+    totalCalls += t.calls;
+    errorCalls += t.errors;
+    totalToolTimeSec += t.totalDurationSec;
+    timedCalls += t.durationSamples;
+    byToolAll.push({
+      name: t.name,
+      calls: t.calls,
+      errors: t.errors,
+      errorRate: t.calls > 0 ? round4(t.errors / t.calls) : 0,
+      totalDurationSec: round1(t.totalDurationSec),
+      avgDurationSec: t.durationSamples > 0 ? round1(t.totalDurationSec / t.durationSamples) : null,
+      maxDurationSec: t.durationSamples > 0 ? round1(t.maxDurationSec) : null,
+      totalArgsBytes: t.totalArgsBytes
+    });
+  }
+  byToolAll.sort((a, b) => {
+    if (b.calls !== a.calls) return b.calls - a.calls;
+    return b.totalDurationSec - a.totalDurationSec;
+  });
+  const slowest = [...slowList].sort((a, b) => {
+    const da = typeof a.durationSec === "number" ? a.durationSec : -1;
+    const db = typeof b.durationSec === "number" ? b.durationSec : -1;
+    if (db !== da) return db - da;
+    return (b.isError ? 1 : 0) - (a.isError ? 1 : 0);
+  }).slice(0, 15);
+  return {
+    summary: {
+      totalCalls,
+      uniqueTools: byToolAll.length,
+      errorCalls,
+      errorRate: totalCalls > 0 ? round4(errorCalls / totalCalls) : 0,
+      totalToolTimeSec: round1(totalToolTimeSec),
+      avgToolDurationSec: timedCalls > 0 ? round1(totalToolTimeSec / timedCalls) : null
+    },
+    byTool: byToolAll.slice(0, 30),
+    slowest,
+    timeSplit
+  };
+}
+function computeContextBurn(timeline, currentContextTokens, currentContextWindow, warnPct = 70, dangerPct = 85) {
+  if (!timeline.length) {
+    return {
+      avgTokensPerRequest: null,
+      avgTokensPerTurn: null,
+      requestsToWarning: null,
+      requestsToDanger: null,
+      turnsToWarning: null,
+      turnsToDanger: null,
+      warnPct,
+      dangerPct
+    };
+  }
+  let startIdx = 0;
+  for (let i = timeline.length - 1; i >= 0; i--) {
+    if (timeline[i].flags?.includes("compaction")) {
+      startIdx = i;
+      break;
+    }
+  }
+  const seg = timeline.slice(startIdx);
+  const tail = seg.slice(-12);
+  const posDeltas = [];
+  for (let i = 1; i < tail.length; i++) {
+    const delta = tail[i].contextTokens - tail[i - 1].contextTokens;
+    if (delta > 0) posDeltas.push(delta);
+  }
+  let avgTokensPerRequest = null;
+  if (posDeltas.length > 0) {
+    avgTokensPerRequest = Math.round(posDeltas.reduce((a, b) => a + b, 0) / posDeltas.length);
+  } else if (seg.length >= 2) {
+    avgTokensPerRequest = Math.max(
+      0,
+      Math.round((seg[seg.length - 1].contextTokens - seg[0].contextTokens) / (seg.length - 1))
+    );
+  }
+  const distinctTurns = new Set(seg.map((r) => r.turnIndex)).size;
+  let avgTokensPerTurn = null;
+  if (distinctTurns >= 2) {
+    const netPerTurn = Math.round(
+      (seg[seg.length - 1].contextTokens - seg[0].contextTokens) / (distinctTurns - 1)
+    );
+    if (netPerTurn > 0) {
+      avgTokensPerTurn = netPerTurn;
+    } else if (avgTokensPerRequest !== null && avgTokensPerRequest > 0) {
+      avgTokensPerTurn = Math.round(avgTokensPerRequest * (seg.length / distinctTurns));
+    } else {
+      avgTokensPerTurn = 0;
+    }
+  } else if (avgTokensPerRequest !== null && avgTokensPerRequest > 0) {
+    avgTokensPerTurn = Math.round(avgTokensPerRequest * seg.length);
+  }
+  const warnTarget = Math.round(currentContextWindow * (warnPct / 100));
+  const dangerTarget = Math.round(currentContextWindow * (dangerPct / 100));
+  const estSteps = (target, rate) => {
+    if (currentContextTokens >= target) return 0;
+    if (!rate || rate <= 0) return null;
+    return Math.ceil((target - currentContextTokens) / rate);
+  };
+  return {
+    avgTokensPerRequest,
+    avgTokensPerTurn,
+    requestsToWarning: estSteps(warnTarget, avgTokensPerRequest),
+    requestsToDanger: estSteps(dangerTarget, avgTokensPerRequest),
+    turnsToWarning: estSteps(warnTarget, avgTokensPerTurn),
+    turnsToDanger: estSteps(dangerTarget, avgTokensPerTurn),
+    warnPct,
+    dangerPct
+  };
+}
+function analyzeConversation(convId, filePath, mtimeMs, annotationsDirs, timingsBucket, subagentLinks, { contextWarningPct = 70, contextDangerPct = 85 } = {}) {
   const steps = parseTranscriptSteps(filePath);
   if (!steps.length) return null;
   const annInfo = readAnnotationInfo(annotationsDirs, convId);
@@ -502,6 +844,10 @@ function analyzeConversation(convId, filePath, mtimeMs, annotationsDirs, timings
   let warmUncachedInput = 0;
   let warmCacheRead = 0;
   let cacheResets = 0;
+  let lastCacheResetAt = null;
+  let lastCacheResetAtMs = null;
+  let lastCacheResetReason = null;
+  let lastCacheResetReqIndex = null;
   let peakContextTokens = 0;
   let peakContextWindow = 1e6;
   let peakContextPct = 0;
@@ -511,9 +857,14 @@ function analyzeConversation(convId, filePath, mtimeMs, annotationsDirs, timings
   let lastTimestampMs = mtimeMs;
   let hadCompactionSincePrev = false;
   let prevReq = null;
+  let llmWallSec = 0;
+  let toolWallSec = 0;
+  let subagentWaitFallbackSec = 0;
   const modelsSet = /* @__PURE__ */ new Set();
   const timeline = [];
   const speedSamples = [];
+  const toolMap = /* @__PURE__ */ new Map();
+  const slowTools = [];
   let hookSpeedCount = 0;
   let transcriptSpeedCount = 0;
   for (let i = 0; i < steps.length; i++) {
@@ -575,6 +926,11 @@ function analyzeConversation(convId, filePath, mtimeMs, annotationsDirs, timings
       if (prevReq.model !== model) cacheResetReason = "model_switch";
       else if (hadCompactionSincePrev) cacheResetReason = "compaction";
       else cacheResetReason = "ttl_or_prefix_change";
+      const resetTsMs = Number.isFinite(stepTs) ? stepTs : lastTimestampMs;
+      lastCacheResetAt = step.created_at || new Date(resetTsMs).toISOString();
+      lastCacheResetAtMs = resetTsMs;
+      lastCacheResetReason = cacheResetReason;
+      lastCacheResetReqIndex = reqIndex + 1;
     }
     const nextStep = i + 1 < steps.length ? steps[i + 1] : null;
     const nextSameTurn = nextStep && nextStep.type !== "USER_INPUT";
@@ -620,8 +976,92 @@ function analyzeConversation(convId, filePath, mtimeMs, annotationsDirs, timings
       speedSource = null;
       durationSec = durationSec !== null && Number.isFinite(durationSec) && durationSec >= 0 ? round1(durationSec) : null;
     }
+    if (durationSec !== null && Number.isFinite(durationSec) && durationSec >= 0 && durationSec <= 300) {
+      llmWallSec += durationSec;
+    }
+    const plannerCalls = Array.isArray(step.tool_calls) ? step.tool_calls : [];
+    if (plannerCalls.length > 0) {
+      const genericResults = [];
+      for (let j = i + 1; j < steps.length; j++) {
+        const st = steps[j];
+        if (!st) continue;
+        if (st.type === "PLANNER_RESPONSE" || st.type === "USER_INPUT" || st.type === "CHECKPOINT") {
+          break;
+        }
+        if (st.type === "GENERIC") genericResults.push(st);
+      }
+      let nonSubMinMs = Infinity;
+      let nonSubMaxMs = -1;
+      let subOnlyMinMs = Infinity;
+      let subOnlyMaxMs = -1;
+      let hasNonSubagent = false;
+      let hasInvokeSubagent = false;
+      for (let k = 0; k < plannerCalls.length; k++) {
+        const tc = plannerCalls[k];
+        if (!tc) continue;
+        const toolName = normalizeToolName(tc);
+        const targetLabel = extractToolTargetLabel(toolName, tc.args);
+        const argsBytes = estimateArgsBytes(tc.args);
+        const gen = k < genericResults.length ? genericResults[k] : null;
+        const parsedDur = parseGenericDuration(gen?.content);
+        const isErr = detectToolError(toolName, gen);
+        let tEntry = toolMap.get(toolName);
+        if (!tEntry) {
+          tEntry = {
+            name: toolName,
+            calls: 0,
+            errors: 0,
+            totalDurationSec: 0,
+            durationSamples: 0,
+            maxDurationSec: 0,
+            totalArgsBytes: 0
+          };
+          toolMap.set(toolName, tEntry);
+        }
+        tEntry.calls += 1;
+        if (isErr) tEntry.errors += 1;
+        tEntry.totalArgsBytes += argsBytes;
+        if (parsedDur.durationSec !== null) {
+          tEntry.totalDurationSec += parsedDur.durationSec;
+          tEntry.durationSamples += 1;
+          if (parsedDur.durationSec > tEntry.maxDurationSec) {
+            tEntry.maxDurationSec = parsedDur.durationSec;
+          }
+        }
+        if (isErr || parsedDur.durationSec !== null && parsedDur.durationSec >= 0.5) {
+          slowTools.push({
+            name: toolName,
+            label: targetLabel,
+            durationSec: parsedDur.durationSec !== null ? round1(parsedDur.durationSec) : null,
+            isError: isErr,
+            createdAt: step.created_at || null,
+            convId,
+            convTitle: null
+          });
+        }
+        if (toolName === "invoke_subagent") {
+          hasInvokeSubagent = true;
+          if (parsedDur.createdMs !== null && parsedDur.completedMs !== null) {
+            if (parsedDur.createdMs < subOnlyMinMs) subOnlyMinMs = parsedDur.createdMs;
+            if (parsedDur.completedMs > subOnlyMaxMs) subOnlyMaxMs = parsedDur.completedMs;
+          }
+        } else {
+          hasNonSubagent = true;
+          if (parsedDur.createdMs !== null && parsedDur.completedMs !== null) {
+            if (parsedDur.createdMs < nonSubMinMs) nonSubMinMs = parsedDur.createdMs;
+            if (parsedDur.completedMs > nonSubMaxMs) nonSubMaxMs = parsedDur.completedMs;
+          }
+        }
+      }
+      if (hasNonSubagent && nonSubMaxMs >= nonSubMinMs && nonSubMinMs < Infinity) {
+        toolWallSec += Math.min(600, Math.max(0, (nonSubMaxMs - nonSubMinMs) / 1e3));
+      } else if (!hasNonSubagent && hasInvokeSubagent && subOnlyMaxMs >= subOnlyMinMs && subOnlyMinMs < Infinity) {
+        subagentWaitFallbackSec += Math.min(600, Math.max(0, (subOnlyMaxMs - subOnlyMinMs) / 1e3));
+      }
+    }
     const reqRecord = {
       index: reqIndex + 1,
+      turnIndex: userTurns,
       stepIndex: step.step_index ?? i,
       createdAt: step.created_at || null,
       model,
@@ -660,6 +1100,17 @@ function analyzeConversation(convId, filePath, mtimeMs, annotationsDirs, timings
   const totalPromptTokens = uncachedInputTotal + cacheReadTotal;
   const warmTotal = warmUncachedInput + warmCacheRead;
   const speedStats = computeSpeedStats(speedSamples);
+  const contextBurn = computeContextBurn(
+    timeline,
+    currentContextTokens,
+    currentContextWindow,
+    contextWarningPct,
+    contextDangerPct
+  );
+  const requestsSinceLastCacheReset = lastCacheResetReqIndex !== null ? timeline.length - lastCacheResetReqIndex : null;
+  for (const st of slowTools) {
+    st.convTitle = title;
+  }
   return {
     id: convId,
     title,
@@ -695,16 +1146,27 @@ function analyzeConversation(convId, filePath, mtimeMs, annotationsDirs, timings
     warmUncachedInputTokens: warmUncachedInput,
     warmCacheReadTokens: warmCacheRead,
     cacheResets,
+    lastCacheResetAt,
+    lastCacheResetReason,
+    lastCacheResetReqIndex,
+    requestsSinceLastCacheReset,
     currentContextTokens,
     currentContextWindow,
     currentContextPct,
     peakContextTokens,
     peakContextWindow,
     peakContextPct,
+    contextBurn,
     models: Array.from(modelsSet),
     ...speedStats,
     hookSpeedSampleCount: hookSpeedCount,
     transcriptSpeedSampleCount: transcriptSpeedCount,
+    _lastCacheResetAtMs: lastCacheResetAtMs,
+    _llmWallSec: round1(llmWallSec),
+    _toolWallSec: round1(toolWallSec),
+    _subagentWaitFallbackSec: round1(subagentWaitFallbackSec),
+    _toolMap: toolMap,
+    _slowTools: slowTools,
     _speedSamples: speedSamples,
     _timeline: timeline,
     _childSubagents: [],
@@ -717,6 +1179,12 @@ function stripPrivate(c) {
     _timeline,
     _childSubagents,
     _workspaceHints,
+    _lastCacheResetAtMs,
+    _llmWallSec,
+    _toolWallSec,
+    _subagentWaitFallbackSec,
+    _toolMap,
+    _slowTools,
     warmUncachedInputTokens,
     warmCacheReadTokens,
     updatedAtMs,
@@ -737,9 +1205,14 @@ function collectUsageData({
   conversationId = null,
   projectId = "all",
   dataDir = null,
-  maxConversations = 100
+  maxConversations = 100,
+  contextWarningPct = null,
+  contextDangerPct = null
 } = {}) {
   const resolvedDataDir = resolveDataDir(dataDir);
+  const settings = loadSettings(resolvedDataDir);
+  const warnPct = typeof contextWarningPct === "number" && Number.isFinite(contextWarningPct) ? contextWarningPct : settings.contextWarningPct;
+  const dangerPct = typeof contextDangerPct === "number" && Number.isFinite(contextDangerPct) ? contextDangerPct : settings.contextDangerPct;
   const roots = getBrainAndAnnotationDirs();
   const annotationsDirs = roots.map((r) => r.annotationsDir);
   const { byConv: timingsByConv, timingHookActive } = loadTimingsMap(resolvedDataDir);
@@ -753,7 +1226,7 @@ function collectUsageData({
   for (const { brainDir } of roots) {
     let entries;
     try {
-      entries = fs2.readdirSync(brainDir, { withFileTypes: true });
+      entries = fs3.readdirSync(brainDir, { withFileTypes: true });
     } catch {
       continue;
     }
@@ -761,10 +1234,10 @@ function collectUsageData({
       if (!ent.isDirectory()) continue;
       const convId = ent.name;
       const transcriptPath = path3.join(brainDir, convId, ".system_generated", "logs", "transcript.jsonl");
-      if (!fs2.existsSync(transcriptPath)) continue;
+      if (!fs3.existsSync(transcriptPath)) continue;
       let stat;
       try {
-        stat = fs2.statSync(transcriptPath);
+        stat = fs3.statSync(transcriptPath);
       } catch {
         continue;
       }
@@ -785,7 +1258,8 @@ function collectUsageData({
         mtimeMs,
         annotationsDirs,
         timingsByConv.get(convId),
-        subagentLinks
+        subagentLinks,
+        { contextWarningPct: warnPct, contextDangerPct: dangerPct }
       );
       if (!conv) continue;
       if (cutoffMs > 0 && conv.updatedAtMs < cutoffMs && conv.id !== conversationId) continue;
@@ -1023,6 +1497,16 @@ function collectUsageData({
   let transcriptSpeedSampleCount = 0;
   const allSpeedSamples = [];
   const modelMap = /* @__PURE__ */ new Map();
+  const scopedToolMap = /* @__PURE__ */ new Map();
+  const scopedSlowTools = [];
+  let lastResetAt = null;
+  let lastResetAtMs = -1;
+  let lastResetReason = null;
+  let lastResetRequestsSince = null;
+  let mainLlmSec = 0;
+  let mainToolSec = 0;
+  let subagentWallSec = 0;
+  let fallbackSubWaitSec = 0;
   let subRequests = 0;
   let subCompactions = 0;
   let subToolCalls = 0;
@@ -1051,6 +1535,23 @@ function collectUsageData({
     hookSpeedSampleCount += conv.hookSpeedSampleCount;
     transcriptSpeedSampleCount += conv.transcriptSpeedSampleCount;
     allSpeedSamples.push(...conv._speedSamples);
+    if (typeof conv._lastCacheResetAtMs === "number" && conv._lastCacheResetAtMs > lastResetAtMs) {
+      lastResetAtMs = conv._lastCacheResetAtMs;
+      lastResetAt = conv.lastCacheResetAt;
+      lastResetReason = conv.lastCacheResetReason;
+      lastResetRequestsSince = conv.requestsSinceLastCacheReset;
+    }
+    mergeToolMaps(scopedToolMap, conv._toolMap);
+    if (Array.isArray(conv._slowTools) && conv._slowTools.length) {
+      scopedSlowTools.push(...conv._slowTools);
+    }
+    if (conv.isSubagent) {
+      subagentWallSec += (conv._llmWallSec || 0) + (conv._toolWallSec || 0);
+    } else {
+      mainLlmSec += conv._llmWallSec || 0;
+      mainToolSec += conv._toolWallSec || 0;
+      fallbackSubWaitSec += conv._subagentWaitFallbackSec || 0;
+    }
     if (conv.peakContextTokens >= peakContextTokens) {
       peakContextTokens = conv.peakContextTokens;
       peakContextWindow = conv.peakContextWindow;
@@ -1174,24 +1675,74 @@ function collectUsageData({
   const targetConv = conversationId && scopedParsed.find((c) => c.id === conversationId || c.id.startsWith(conversationId)) || activeConversationId && scopedParsed.find((c) => c.id === activeConversationId) || envConvId && scopedParsed.find((c) => c.id === envConvId) || mainConvs[0] || scopedParsed[0] || null;
   const conversations = scopedParsed.slice(0, maxConversations).map(stripPrivate);
   const subagentRunsList = subConvs.slice(0, maxConversations).map(stripPrivate);
+  const scopedTimeSplit = mainConvs.length > 0 ? buildTimeSplit(
+    mainLlmSec,
+    mainToolSec,
+    subConvs.length > 0 ? subagentWallSec : fallbackSubWaitSec
+  ) : buildTimeSplit(
+    scopedParsed.reduce((acc, c) => acc + (c._llmWallSec || 0), 0),
+    scopedParsed.reduce((acc, c) => acc + (c._toolWallSec || 0), 0),
+    0
+  );
+  const tools = buildToolsPayload(scopedToolMap, scopedSlowTools, scopedTimeSplit);
   let selectedConversation = null;
   if (targetConv) {
     const fullTimeline = targetConv._timeline;
     const timelineLimit = 200;
     const truncated = fullTimeline.length > timelineLimit;
     const timeline = truncated ? fullTimeline.slice(-timelineLimit) : fullTimeline;
+    const selToolMap = /* @__PURE__ */ new Map();
+    mergeToolMaps(selToolMap, targetConv._toolMap);
+    const selSlowList = Array.isArray(targetConv._slowTools) ? [...targetConv._slowTools] : [];
+    let childSubSec = 0;
+    for (const ch of targetConv._childSubagents) {
+      mergeToolMaps(selToolMap, ch._toolMap);
+      if (Array.isArray(ch._slowTools) && ch._slowTools.length) {
+        selSlowList.push(...ch._slowTools);
+      }
+      childSubSec += (ch._llmWallSec || 0) + (ch._toolWallSec || 0);
+    }
+    if (!targetConv._childSubagents.length) {
+      childSubSec = targetConv._subagentWaitFallbackSec || 0;
+    }
+    const selTimeSplit = buildTimeSplit(
+      targetConv._llmWallSec || 0,
+      targetConv._toolWallSec || 0,
+      targetConv.isSubagent ? 0 : childSubSec
+    );
     selectedConversation = {
       ...stripPrivate(targetConv),
       childSubagents: targetConv._childSubagents.map(stripPrivate),
+      tools: buildToolsPayload(selToolMap, selSlowList, selTimeSplit),
       timelineTotal: fullTimeline.length,
       timelineTruncated: truncated,
       timeline
     };
   }
+  const nowMs = Date.now();
+  const hookTsMs = typeof activeCtx?.ts_ms === "number" ? activeCtx.ts_ms : 0;
+  const hookRunning = activeCtx?.runState === "running" && hookTsMs > 0 && nowMs - hookTsMs < 5 * 60 * 1e3;
+  const cachedActiveConv = activeConversationId ? convProjCache.byConv?.[activeConversationId] : null;
+  const lsRunning = Boolean(
+    cachedActiveConv?.runState === "RUN_STATE_RUNNING" && typeof cachedActiveConv?.updatedAtMs === "number" && nowMs - cachedActiveConv.updatedAtMs < 90 * 1e3
+  );
+  const liveStatus = hookRunning || lsRunning ? "running" : "idle";
+  const turnStartedAtMs = hookRunning ? activeCtx.turnStartedAtMs || hookTsMs : null;
+  const liveElapsedSec = liveStatus === "running" && typeof turnStartedAtMs === "number" ? Math.max(0, Math.round((nowMs - turnStartedAtMs) / 1e3)) : null;
+  const liveModel = activeCtx?.conversationId === activeConversationId && activeCtx?.modelName || targetConv?._timeline?.[targetConv._timeline.length - 1]?.model || targetConv?.models?.[targetConv.models.length - 1] || null;
+  const liveState = {
+    status: liveStatus,
+    elapsedSec: liveElapsedSec,
+    turnStartedAtMs,
+    lastTurnDurationSec: activeCtx?.conversationId === activeConversationId ? activeCtx?.lastTurnDurationSec ?? null : null,
+    activeModel: liveModel,
+    conversationId: activeConversationId
+  };
   return {
     generatedAt: (/* @__PURE__ */ new Date()).toISOString(),
     timeframeDays: Number.isFinite(normalizedDays) && normalizedDays > 0 ? normalizedDays : 0,
     timingHookActive,
+    liveState,
     activeProjectId,
     activeProjectName,
     activeConversationId,
@@ -1213,9 +1764,13 @@ function collectUsageData({
       overallCacheHitRate: totalPromptTokens > 0 ? round4(cacheReadTokens / totalPromptTokens) : 0,
       warmCacheHitRate: warmTotal > 0 ? round4(warmCacheRead / warmTotal) : 0,
       cacheResets,
+      lastCacheResetAt: lastResetAt,
+      lastCacheResetReason: lastResetReason,
+      requestsSinceLastCacheReset: lastResetRequestsSince,
       peakContextTokens,
       peakContextWindow,
       peakContextPct,
+      contextBurn: targetConv?.contextBurn || null,
       ...globalSpeed,
       hookSpeedSampleCount,
       transcriptSpeedSampleCount,
@@ -1257,6 +1812,7 @@ function collectUsageData({
       byType: subByType,
       runs: subagentRunsList
     },
+    tools,
     byModel,
     conversations,
     selectedConversation
@@ -1294,12 +1850,30 @@ function formatMarkdownReport(data2) {
     `- **Token Speed**: ${s.avgTokensPerSec ?? "N/A"} tok/s avg | ${s.medianTokensPerSec ?? "N/A"} tok/s median | ${s.peakTokensPerSec ?? "N/A"} tok/s peak (${s.hookSpeedSampleCount} hook, ${s.transcriptSpeedSampleCount} transcript samples)`
   );
   lines.push(
-    `- **Prompt Cache**: ${fmtPct(s.warmCacheHitRate)} warm hit rate (${fmtPct(s.overallCacheHitRate)} overall) \u2014 ${fmtTok(s.cacheReadTokens)} cached / ${fmtTok(s.uncachedInputTokens)} uncached input, ${fmtNum(s.cacheResets)} cache resets`
+    `- **Prompt Cache**: ${fmtPct(s.warmCacheHitRate)} warm hit rate (${fmtPct(s.overallCacheHitRate)} overall) \u2014 ${fmtTok(s.cacheReadTokens)} cached / ${fmtTok(s.uncachedInputTokens)} uncached input, ${fmtNum(s.cacheResets)} cache resets${s.lastCacheResetAt ? ` (last: ${s.lastCacheResetAt}${s.lastCacheResetReason ? ` \xB7 ${s.lastCacheResetReason}` : ""})` : ""}`
   );
   lines.push(
     `- **Peak Context**: ${fmtTok(s.peakContextTokens)} / ${fmtTok(s.peakContextWindow)} (${s.peakContextPct}%) | **Total Output**: ${fmtTok(s.outputTokens)} tokens`
   );
+  if (data2.tools?.timeSplit?.totalSec > 0) {
+    const ts = data2.tools.timeSplit;
+    lines.push(
+      `- **Turn Time Split**: LLM ${ts.llmPct}% (${ts.llmSec}s) | Tools ${ts.toolPct}% (${ts.toolSec}s) | Subagents ${ts.subagentPct}% (${ts.subagentSec}s)`
+    );
+  }
   lines.push("");
+  if (data2.tools?.byTool?.length) {
+    lines.push("## Top Tools");
+    lines.push("");
+    lines.push("| Tool | Calls | Errors | Avg | Max | Total |");
+    lines.push("| :--- | ---: | ---: | ---: | ---: | ---: |");
+    for (const t of data2.tools.byTool.slice(0, 5)) {
+      lines.push(
+        `| \`${t.name}\` | ${fmtNum(t.calls)} | ${fmtNum(t.errors)} | ${t.avgDurationSec !== null ? `${t.avgDurationSec}s` : "\u2014"} | ${t.maxDurationSec !== null ? `${t.maxDurationSec}s` : "\u2014"} | ${t.totalDurationSec}s |`
+      );
+    }
+    lines.push("");
+  }
   if (sub.byType.length) {
     lines.push("## Subagent Breakdown by Type");
     lines.push("");
@@ -1341,11 +1915,12 @@ function formatMarkdownReport(data2) {
         `- **Spawned Subagents**: ${fmtNum(c.subagentCount)} runs (+${fmtNum(c.subagentRequests)} requests, +${fmtTok(c.subagentOutputTokens)} output \u2192 ${fmtNum(c.totalRequestsWithSubagents)} combined requests)`
       );
     }
+    const burnNote = c.contextBurn?.avgTokensPerTurn !== null && c.contextBurn?.avgTokensPerTurn !== void 0 ? ` (+${fmtTok(c.contextBurn.avgTokensPerTurn)}/turn${c.contextBurn.turnsToDanger !== null ? `, ~${c.contextBurn.turnsToDanger} turns to ${c.contextBurn.dangerPct}%` : ""})` : "";
     lines.push(
-      `- **Context**: ${fmtTok(c.currentContextTokens)} current / ${fmtTok(c.peakContextTokens)} peak (${c.peakContextPct}% of ${fmtTok(c.peakContextWindow)})`
+      `- **Context**: ${fmtTok(c.currentContextTokens)} current / ${fmtTok(c.peakContextTokens)} peak (${c.peakContextPct}% of ${fmtTok(c.peakContextWindow)})${burnNote}`
     );
     lines.push(
-      `- **Cache**: ${fmtPct(c.warmCacheHitRate)} warm (${fmtPct(c.cacheHitRate)} overall), ${fmtNum(c.cacheResets)} resets`
+      `- **Cache**: ${fmtPct(c.warmCacheHitRate)} warm (${fmtPct(c.cacheHitRate)} overall), ${fmtNum(c.cacheResets)} resets${c.lastCacheResetAt ? ` (last: ${c.lastCacheResetAt}${c.lastCacheResetReason ? ` \xB7 ${c.lastCacheResetReason}` : ""})` : ""}`
     );
     lines.push(
       `- **Speed**: ${c.avgTokensPerSec ?? "N/A"} tok/s avg (${c.medianTokensPerSec ?? "N/A"} median, ${c.peakTokensPerSec ?? "N/A"} peak)`

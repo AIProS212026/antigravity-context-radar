@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {
+  loadActiveContext,
   loadProjectCatalog,
   matchPathToProjectId,
   saveActiveContext,
@@ -40,6 +41,7 @@ async function main() {
     const dataDir = resolveDataDir();
     fs.mkdirSync(dataDir, { recursive: true });
 
+    const prev = loadActiveContext(dataDir);
     const workspacePaths = extractWorkspacePaths(payload);
     const cwd =
       typeof payload.cwd === 'string' && payload.cwd.trim()
@@ -65,6 +67,11 @@ async function main() {
 
     const primaryWorkspace = workspacePaths[0] || cwd || null;
     const convId = payload.conversationId ?? null;
+    const sameConv = Boolean(convId && prev?.conversationId === convId);
+    const modelName =
+      (typeof payload.modelName === 'string' && payload.modelName.trim()) ||
+      (sameConv && typeof prev?.modelName === 'string' ? prev.modelName : null) ||
+      null;
 
     const record = {
       ts_ms: now,
@@ -74,12 +81,39 @@ async function main() {
       initialNumSteps: payload.initialNumSteps ?? null,
       executionNum: payload.executionNum ?? null,
       terminationReason: payload.terminationReason ?? null,
-      modelName: payload.modelName ?? null,
+      modelName,
       projectId,
       workspacePath: primaryWorkspace,
     };
 
     fs.appendFileSync(path.join(dataDir, 'timings.jsonl'), JSON.stringify(record) + '\n', 'utf8');
+
+    let runState = 'running';
+    let turnStartedAtMs = now;
+    let lastTurnDurationSec =
+      sameConv && typeof prev?.lastTurnDurationSec === 'number' ? prev.lastTurnDurationSec : null;
+    let lastStopReason =
+      sameConv && typeof prev?.lastStopReason === 'string' ? prev.lastStopReason : null;
+
+    if (isStop) {
+      runState = 'idle';
+      if (sameConv && typeof prev?.turnStartedAtMs === 'number') {
+        lastTurnDurationSec = Math.max(0, Math.round(((now - prev.turnStartedAtMs) / 1000) * 10) / 10);
+      }
+      turnStartedAtMs = null;
+      lastStopReason =
+        typeof payload.terminationReason === 'string' && payload.terminationReason.trim()
+          ? payload.terminationReason.trim()
+          : null;
+    } else if (
+      sameConv &&
+      prev?.runState === 'running' &&
+      typeof prev?.turnStartedAtMs === 'number' &&
+      typeof prev?.ts_ms === 'number' &&
+      now - prev.ts_ms < 10 * 60 * 1000
+    ) {
+      turnStartedAtMs = prev.turnStartedAtMs;
+    }
 
     saveActiveContext(dataDir, {
       conversationId: convId,
@@ -87,6 +121,11 @@ async function main() {
       workspacePaths,
       cwd,
       ts_ms: now,
+      runState,
+      turnStartedAtMs,
+      lastTurnDurationSec,
+      lastStopReason,
+      modelName,
     });
 
     if (convId && projectId) {

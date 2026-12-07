@@ -35,7 +35,7 @@ function readAppHtml() {
 }
 
 const server = new Server(
-  { name: 'context-radar', version: '1.0.0' },
+  { name: 'context-radar', version: '1.1.0' },
   { capabilities: { tools: {}, resources: {} } },
 );
 
@@ -276,6 +276,8 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
     conversationId,
     projectId,
     dataDir: DATA_DIR,
+    contextWarningPct: settings.contextWarningPct,
+    contextDangerPct: settings.contextDangerPct,
   });
 
   const payload = { ...data, settings };

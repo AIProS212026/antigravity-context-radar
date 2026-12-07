@@ -62,6 +62,7 @@ public class CrHudWin32 {
       <!-- PILL VIEW -->
       <StackPanel x:Name="PillView" Orientation="Horizontal" VerticalAlignment="Center" Visibility="Visible">
         <Ellipse x:Name="PillDot" Width="8" Height="8" Fill="#10B981" Margin="0,0,7,0" VerticalAlignment="Center"/>
+        <TextBlock x:Name="PillState" Text="" FontFamily="Segoe UI" FontSize="10.5" FontWeight="Bold" Foreground="#10B981" VerticalAlignment="Center" Margin="0,0,7,0" Visibility="Collapsed"/>
         <TextBlock x:Name="PillProj" Text="" MaxWidth="115" TextTrimming="CharacterEllipsis" FontFamily="Segoe UI" FontSize="11.5" FontWeight="SemiBold" Foreground="#94A3B8" VerticalAlignment="Center" Margin="0,0,8,0" Visibility="Collapsed"/>
         <TextBlock x:Name="PillSpeed" Text="-- tok/s" FontFamily="Segoe UI" FontSize="12" FontWeight="SemiBold" Foreground="#F8FAFC" VerticalAlignment="Center" Margin="0,0,10,0"/>
         <TextBlock x:Name="PillCtx" Text="Ctx --%" FontFamily="Segoe UI" FontSize="12" FontWeight="SemiBold" Foreground="#38BDF8" VerticalAlignment="Center" Margin="0,0,10,0"/>
@@ -74,27 +75,32 @@ public class CrHudWin32 {
       </StackPanel>
 
       <!-- CARD VIEW -->
-      <StackPanel x:Name="CardView" Width="290" Visibility="Collapsed">
-        <Grid Margin="0,0,0,4">
+      <StackPanel x:Name="CardView" Width="300" Visibility="Collapsed">
+        <Grid Margin="0,0,0,3">
           <Grid.ColumnDefinitions>
             <ColumnDefinition Width="Auto"/>
             <ColumnDefinition Width="*"/>
             <ColumnDefinition Width="Auto"/>
             <ColumnDefinition Width="Auto"/>
             <ColumnDefinition Width="Auto"/>
+            <ColumnDefinition Width="Auto"/>
           </Grid.ColumnDefinitions>
           <Ellipse x:Name="CardDot" Grid.Column="0" Width="8" Height="8" Fill="#10B981" VerticalAlignment="Center" Margin="0,0,6,0"/>
           <TextBlock x:Name="CardTitle" Grid.Column="1" Text="Context Radar" FontFamily="Segoe UI" FontSize="12.5" FontWeight="Bold" Foreground="#F8FAFC" VerticalAlignment="Center"/>
-          <Border x:Name="CardScopeBadge" Grid.Column="2" CornerRadius="8" Background="#273449" Padding="6,1" Margin="0,0,5,0" VerticalAlignment="Center">
+          <Border x:Name="CardStateBadge" Grid.Column="2" CornerRadius="8" Background="#132A26" Padding="6,1" Margin="0,0,4,0" VerticalAlignment="Center">
+            <TextBlock x:Name="CardStateText" Text="IDLE" FontFamily="Segoe UI" FontSize="9.5" FontWeight="Bold" Foreground="#94A3B8"/>
+          </Border>
+          <Border x:Name="CardScopeBadge" Grid.Column="3" CornerRadius="8" Background="#273449" Padding="6,1" Margin="0,0,5,0" VerticalAlignment="Center">
             <TextBlock x:Name="CardScopeText" Text="Conv" FontFamily="Segoe UI" FontSize="10" FontWeight="SemiBold" Foreground="#94A3B8"/>
           </Border>
-          <Button x:Name="BtnCollapse" Grid.Column="3" Content="-" ToolTip="Collapse to Pill" Width="22" Height="20" FontSize="12" FontWeight="Bold"
+          <Button x:Name="BtnCollapse" Grid.Column="4" Content="-" ToolTip="Collapse to Pill" Width="22" Height="20" FontSize="12" FontWeight="Bold"
                   Background="#273449" Foreground="#F8FAFC" BorderThickness="0" Cursor="Hand" Margin="0,0,3,0"/>
-          <Button x:Name="BtnCloseCard" Grid.Column="4" Content="x" ToolTip="Close Floating HUD" Width="22" Height="20" FontSize="11" FontWeight="Bold"
+          <Button x:Name="BtnCloseCard" Grid.Column="5" Content="x" ToolTip="Close Floating HUD" Width="22" Height="20" FontSize="11" FontWeight="Bold"
                   Background="#273449" Foreground="#94A3B8" BorderThickness="0" Cursor="Hand"/>
         </Grid>
 
-        <TextBlock x:Name="CardConv" Text="Loading..." FontFamily="Segoe UI" FontSize="11" Foreground="#94A3B8" TextTrimming="CharacterEllipsis" Margin="0,0,0,7"/>
+        <TextBlock x:Name="CardConv" Text="Loading..." FontFamily="Segoe UI" FontSize="11" Foreground="#94A3B8" TextTrimming="CharacterEllipsis" Margin="0,0,0,1"/>
+        <TextBlock x:Name="CardModel" Text="" FontFamily="Segoe UI" FontSize="10" Foreground="#64748B" TextTrimming="CharacterEllipsis" Margin="0,0,0,7" Visibility="Collapsed"/>
 
         <Grid>
           <Grid.ColumnDefinitions>
@@ -120,6 +126,7 @@ public class CrHudWin32 {
               <Border Height="4" CornerRadius="2" Background="#334155">
                 <Border x:Name="CardCtxBar" HorizontalAlignment="Left" Width="10" Height="4" CornerRadius="2" Background="#38BDF8"/>
               </Border>
+              <TextBlock x:Name="CardCtxSub" Text="" FontSize="9.5" Foreground="#94A3B8" TextTrimming="CharacterEllipsis" Margin="0,3,0,0"/>
             </StackPanel>
           </Border>
 
@@ -127,6 +134,7 @@ public class CrHudWin32 {
             <StackPanel>
               <TextBlock x:Name="Lbl3" Text="WARM CACHE" FontSize="9.5" FontWeight="Bold" Foreground="#94A3B8"/>
               <TextBlock x:Name="CardCache" Text="--%" FontSize="14" FontWeight="Bold" Foreground="#10B981" Margin="0,1,0,0"/>
+              <TextBlock x:Name="CardCacheSub" Text="No resets" FontSize="9.5" Foreground="#94A3B8" TextTrimming="CharacterEllipsis" Margin="0,2,0,0"/>
             </StackPanel>
           </Border>
 
@@ -150,6 +158,7 @@ $RootBorder = $window.FindName("RootBorder")
 $PillView = $window.FindName("PillView")
 $CardView = $window.FindName("CardView")
 $PillDot = $window.FindName("PillDot")
+$PillState = $window.FindName("PillState")
 $PillProj = $window.FindName("PillProj")
 $PillSpeed = $window.FindName("PillSpeed")
 $PillCtx = $window.FindName("PillCtx")
@@ -160,15 +169,20 @@ $BtnClosePill = $window.FindName("BtnClosePill")
 
 $CardDot = $window.FindName("CardDot")
 $CardTitle = $window.FindName("CardTitle")
+$CardStateBadge = $window.FindName("CardStateBadge")
+$CardStateText = $window.FindName("CardStateText")
 $CardScopeBadge = $window.FindName("CardScopeBadge")
 $CardScopeText = $window.FindName("CardScopeText")
 $BtnCollapse = $window.FindName("BtnCollapse")
 $BtnCloseCard = $window.FindName("BtnCloseCard")
 $CardConv = $window.FindName("CardConv")
+$CardModel = $window.FindName("CardModel")
 $CardSpeed = $window.FindName("CardSpeed")
 $CardCtx = $window.FindName("CardCtx")
 $CardCtxBar = $window.FindName("CardCtxBar")
+$CardCtxSub = $window.FindName("CardCtxSub")
 $CardCache = $window.FindName("CardCache")
+$CardCacheSub = $window.FindName("CardCacheSub")
 $CardReq = $window.FindName("CardReq")
 $Tile1 = $window.FindName("Tile1")
 $Tile2 = $window.FindName("Tile2")
@@ -188,6 +202,33 @@ function Format-Tok([double]$n) {
     if ($n -ge 1000000) { return ("{0:N2}M" -f ($n / 1000000)) }
     if ($n -ge 1000) { return ("{0:N1}k" -f ($n / 1000)) }
     return [string][Math]::Round($n)
+}
+
+function Format-RelTime([string]$iso) {
+    if ([string]::IsNullOrWhiteSpace($iso)) { return "" }
+    try {
+        $dt = [DateTimeOffset]::Parse($iso)
+        $diff = [DateTimeOffset]::UtcNow - $dt.ToUniversalTime()
+        $secs = [Math]::Max(0, [int]$diff.TotalSeconds)
+        if ($secs -lt 60) { return "just now" }
+        $mins = [int]$diff.TotalMinutes
+        if ($mins -lt 60) { return ("{0}m ago" -f $mins) }
+        $hrs = [int]$diff.TotalHours
+        if ($hrs -lt 24) { return ("{0}h ago" -f $hrs) }
+        $days = [int]$diff.TotalDays
+        return ("{0}d ago" -f $days)
+    } catch {
+        return ""
+    }
+}
+
+function Format-ResetReason([string]$reason) {
+    switch ($reason) {
+        "compaction" { return "compact" }
+        "model_switch" { return "model" }
+        "ttl_or_prefix_change" { return "TTL" }
+        default { return $reason }
+    }
 }
 
 $script:CurrentMode = "pill"
@@ -256,10 +297,13 @@ function Apply-WidgetTheme([string]$themeName, [double]$ctxPct, [double]$warnPct
     $PillCtx.Foreground = $ctxBrush
     $CardTitle.Foreground = $fgMain
     $CardConv.Foreground = $fgSub
+    $CardModel.Foreground = $fgSub
     $CardSpeed.Foreground = $fgMain
     $CardReq.Foreground = $fgMain
     $CardCtx.Foreground = $ctxBrush
     $CardCtxBar.Background = $ctxBrush
+    $CardCtxSub.Foreground = $fgSub
+    $CardCacheSub.Foreground = $fgSub
 
     $CardScopeBadge.Background = $btnBg
     $CardScopeText.Foreground = $fgSub
@@ -380,6 +424,26 @@ $RefreshHud = {
             $reqText = ("{0} (+{1}s)" -f $hud.mainRequests, $hud.subagentRequests)
         }
 
+        $isRunning = ([string]$hud.runState -eq "running")
+        $elapsed = $hud.turnElapsedSec
+        if ($isRunning) {
+            if ($null -ne $elapsed) { $runLabel = ("RUN {0}s" -f [int]$elapsed) } else { $runLabel = "RUN" }
+            $PillState.Text = $runLabel
+            $PillState.Visibility = [System.Windows.Visibility]::Visible
+            $CardStateText.Text = $runLabel
+            $CardStateText.Foreground = New-Brush "#10B981"
+            $CardStateBadge.Background = New-Brush "#132E28"
+        } else {
+            $PillState.Visibility = [System.Windows.Visibility]::Collapsed
+            $CardStateText.Text = "IDLE"
+            $CardStateText.Foreground = New-Brush "#94A3B8"
+            if ($null -ne $s -and [string]$s.theme -eq "light") {
+                $CardStateBadge.Background = New-Brush "#E2E8F0"
+            } else {
+                $CardStateBadge.Background = New-Brush "#273449"
+            }
+        }
+
         $projName = ""
         if ($null -ne $hud.projectName) { $projName = [string]$hud.projectName }
         if ($projName -ne "") {
@@ -392,6 +456,11 @@ $RefreshHud = {
         $PillSpeed.Text = "$spd tok/s"
         $PillCtx.Text = ("Ctx {0}% ({1})" -f $ctxPct, $ctxTok)
         $PillCache.Text = ("Cache {0}%" -f $cachePct)
+        if ($null -ne $hud.requestsSinceLastCacheReset -and [int]$hud.requestsSinceLastCacheReset -eq 0) {
+            $PillCache.Foreground = New-Brush "#F59E0B"
+        } else {
+            $PillCache.Foreground = New-Brush "#10B981"
+        }
         $PillReq.Text = ("Req {0}" -f $hud.requests)
 
         $hudScope = [string]$hud.scope
@@ -409,12 +478,49 @@ $RefreshHud = {
                 $CardConv.Text = [string]$hud.activeTitle
             }
         }
+        if ($null -ne $hud.activeModel -and [string]$hud.activeModel -ne "") {
+            $CardModel.Text = [string]$hud.activeModel
+            $CardModel.Visibility = [System.Windows.Visibility]::Visible
+        } else {
+            $CardModel.Visibility = [System.Windows.Visibility]::Collapsed
+        }
         $CardSpeed.Text = "$spd tok/s"
         $CardCtx.Text = ("{0}% ({1})" -f $ctxPct, $ctxTok)
         $CardCache.Text = ("{0}%" -f $cachePct)
         $CardReq.Text = $reqText
 
-        $barWidth = [Math]::Max(4, [Math]::Min(122, ($ctxPct / 100.0) * 122.0))
+        $burn = $hud.contextBurn
+        if ($null -ne $burn) {
+            if ($ctxPct -ge $dangerPct) {
+                $CardCtxSub.Text = ("Above {0}% danger" -f [int]$dangerPct)
+            } elseif ($null -ne $burn.turnsToDanger) {
+                $CardCtxSub.Text = ("~{0} turns to {1}%" -f [int]$burn.turnsToDanger, [int]$burn.dangerPct)
+            } elseif ($null -ne $burn.avgTokensPerTurn -and [double]$burn.avgTokensPerTurn -gt 0) {
+                $CardCtxSub.Text = ("+{0}/turn" -f (Format-Tok ([double]$burn.avgTokensPerTurn)))
+            } else {
+                $CardCtxSub.Text = ""
+            }
+        } else {
+            $CardCtxSub.Text = ""
+        }
+
+        if ($null -ne $hud.lastCacheResetAt -and [string]$hud.lastCacheResetAt -ne "") {
+            $rel = Format-RelTime ([string]$hud.lastCacheResetAt)
+            $rsn = Format-ResetReason ([string]$hud.lastCacheResetReason)
+            if ($rel -ne "" -and $rsn -ne "") {
+                $CardCacheSub.Text = ("Reset {0} · {1}" -f $rel, $rsn)
+            } elseif ($rel -ne "") {
+                $CardCacheSub.Text = ("Reset {0}" -f $rel)
+            } elseif ($null -ne $hud.requestsSinceLastCacheReset) {
+                $CardCacheSub.Text = ("Reset {0} req ago" -f [int]$hud.requestsSinceLastCacheReset)
+            } else {
+                $CardCacheSub.Text = "Reset recorded"
+            }
+        } else {
+            $CardCacheSub.Text = "No resets"
+        }
+
+        $barWidth = [Math]::Max(4, [Math]::Min(128, ($ctxPct / 100.0) * 128.0))
         $CardCtxBar.Width = $barWidth
 
         $themeName = "dark"
@@ -425,10 +531,12 @@ $RefreshHud = {
         if ($null -ne $s -and $null -ne $s.contextDangerPct) { $dangerPct = [double]$s.contextDangerPct }
         Apply-WidgetTheme $themeName $ctxPct $warnPct $dangerPct
 
-        if ($hud.timingHookActive) {
+        if ($isRunning) {
             $dotBrush = New-Brush "#10B981"
-        } else {
+        } elseif ($hud.timingHookActive) {
             $dotBrush = New-Brush "#38BDF8"
+        } else {
+            $dotBrush = New-Brush "#64748B"
         }
         $PillDot.Fill = $dotBrush
         $CardDot.Fill = $dotBrush

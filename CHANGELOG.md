@@ -5,6 +5,18 @@ All notable changes to **Antigravity Context Radar** will be documented in this 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.1.0] - 2026-12-07
+
+### Added
+- **Tool Call Profiler & Turn Time Split (`Overview` & `Tools` tabs)** (`src/metrics.mjs`, `src/ui/app.ts`):
+  - Aggregates tool call counts, argument payload bytes, error rates (with safe `read_file` vs. `run_command` exit-code handling), avg/max durations, and the top 15 slowest/failed calls.
+  - Computes a non-double-counted wall-clock **Turn Time Split** bar across **LLM generation**, **tool execution** (batch envelope), and **subagents**.
+- **Context Burn Rate & Compaction Runway** (`src/metrics.mjs`, `src/ui/app.ts`, `widgets/floating_widget.ps1`):
+  - Computes active post-compaction `avgTokensPerRequest` / `avgTokensPerTurn` and estimates turns remaining before crossing Warning/Danger thresholds (`contextBurn`).
+- **Live Run-State Indicator & Last Cache Reset HUD Telemetry** (`src/hook_timing.mjs`, `src/floating.mjs`, `widgets/floating_widget.ps1`, `src/ui/app.ts`):
+  - Tracks live `Running` / `Idle` status, turn elapsed seconds, and active model from `PreInvocation` / `Stop` hooks and surfaces them in the dashboard header and Floating HUD (`Pill` & `Card`).
+  - Exposes `lastCacheResetAt`, `lastCacheResetReason`, and `requestsSinceLastCacheReset` in analytics and `/api/hud`, displaying relative reset age directly on the Floating HUD Card and Dashboard Cache Efficiency card.
+
 ## [1.0.0] - 2026-11-29
 
 Renamed from early prototype `usage-monitor` (`v1.0.0`–`v1.4.1`) to **Antigravity Context Radar** (`context-radar`) for initial public release.

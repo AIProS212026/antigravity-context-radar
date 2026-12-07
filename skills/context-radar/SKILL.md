@@ -43,8 +43,7 @@ scoped automatically to your active project or across all projects.
      (`~/.gemini/config/projects/*.json`, hook workspace context, and
      `annotations/*.pbtxt` `last_user_view_time`), or lets you switch to any
      project / **All Projects**.
-   - Includes a dedicated **Settings** page (`Overview` | `Subagents` |
-     `Conversations` | `Timeline` | `Settings`).
+   - Includes a **Turn Time Split** bar (`Overview`), **Tools** profiler tab, context burn/runway estimates, live `Running`/`Idle` state, last cache reset age, and a dedicated **Settings** page (`Overview` | `Tools` | `Subagents` | `Conversations` | `Timeline` | `Settings`).
    - After calling `open_context_radar`, keep your chat summary concise — avoid
      repeating huge raw tables that the dashboard already shows.
 

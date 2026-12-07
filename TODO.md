@@ -28,6 +28,9 @@ This file tracks shipped capabilities (`v1.0.0`) and planned local telemetry fea
   - Estimate turns remaining before reaching Warning (`70%`), Danger (`85%`), or likely compaction
 - [ ] **Live Run-State Indicator on Floating HUD**
   - Surface live `Running` / `Idle` status, active turn elapsed timer, and active model name from `PreInvocation` / `Stop` hook state
+- [ ] **Last Cache Reset Telemetry on Floating HUD & Cache KPI Card**
+  - Expose `lastCacheResetAt`, `lastCacheResetReason` (`compaction`, `model_switch`, `ttl_or_prefix_change`), and `requestsSinceLastCacheReset` in analytics and `/api/hud`
+  - Show relative reset age (`Last reset: Xm ago · compaction` or `N req ago`) directly on the Floating HUD Card and Dashboard Cache Efficiency card without opening transcripts
 
 ---
 

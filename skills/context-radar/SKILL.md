@@ -43,7 +43,7 @@ scoped automatically to your active project or across all projects.
      (`~/.gemini/config/projects/*.json`, hook workspace context, and
      `annotations/*.pbtxt` `last_user_view_time`), or lets you switch to any
      project / **All Projects**.
-   - Includes a **Turn Time Split** bar (`Overview`), **Tools** profiler tab, context burn/runway estimates, live `Running`/`Idle` state, last cache reset age, and a dedicated **Settings** page (`Overview` | `Tools` | `Subagents` | `Conversations` | `Timeline` | `Settings`).
+   - Includes a **Turn Time Split** bar (`Overview`), **Plan vs. Execution** tier comparison, **Cache** savings & idle-gap reset diagnostics tab, **Tools** profiler tab, context burn/runway estimates, live `Running`/`Idle` state, last cache reset age, and a dedicated **Settings** page with an optional offline API-rate estimator (`Overview` | `Cache` | `Tools` | `Subagents` | `Conversations` | `Timeline` | `Settings`).
    - After calling `open_context_radar`, keep your chat summary concise — avoid
      repeating huge raw tables that the dashboard already shows.
 
@@ -87,10 +87,14 @@ floating HUD, and background hooks:
   - **Warm Cache Hit Rate**: Same ratio computed over requests after request `#1`
     in each conversation, excluding cold-start misses so you can see true
     steady-state caching efficiency.
-  - **Cache Reset Detection**: Flags requests after index `0` where prior
+  - **Cache Savings & Offline API-Rate Estimator**: Tracks cumulative `cache_read_tokens` served from cache as tokens saved, with optional user-editable local reference rates (explicitly an offline API-rate estimate, not Antigravity billing or quotas).
+  - **Cache Reset Diagnostics**: Flags requests after index `0` where prior
     context exceeded `5,000` tokens and `cache_read_tokens` dropped to `0` or
-    below `50%` of the previous request's cached tokens (annotated as
-    `model_switch`, `compaction`, or `ttl_or_prefix_change`).
+    below `50%` of the previous request's cached tokens — classified as
+    `model_switch`, `compaction`, `idle_ttl_15m` (`>=15m`), `idle_ttl_5m`
+    (`5-15m`), or `prefix_change` (`<5m`), along with inter-request idle gap and
+    uncached re-prefill overhead tokens.
+  - **Plan vs. Execution Model Tiers**: Separates `plan`, `execution`, and `standard` model calls using `exit_plan_mode`, `enter_plan_mode`, `[plan review]`, and per-turn model transitions to compare output share, warm cache %, and `tok/s`.
 - **Token Speed (`tok/s`)**:
   - **`hook` (Exact)**: Measured from the plugin's lightweight `PreInvocation`
     and `Stop` hooks (`timings.jsonl`), or `PreInvocation` to the following step

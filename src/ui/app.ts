@@ -11,6 +11,7 @@ type RequestRecord = {
   stepIndex: number;
   createdAt: string | null;
   model: string;
+  tier?: 'plan' | 'execution' | 'standard';
   uncachedInputTokens: number;
   cacheReadTokens: number;
   contextTokens: number;
@@ -24,6 +25,101 @@ type RequestRecord = {
   toolCalls: number;
   flags: string[];
   cacheResetReason: string | null;
+  idleGapSec?: number | null;
+  cacheResetOverheadTokens?: number | null;
+};
+
+type ApiRateRule = {
+  pattern: string;
+  inputPer1M: number;
+  cacheReadPer1M: number;
+  outputPer1M: number;
+};
+
+type ApiEstimatorSettings = {
+  enabled: boolean;
+  currencySymbol: string;
+  rates: ApiRateRule[];
+};
+
+type CacheSavings = {
+  tokensSaved: number;
+  promptTokensTotal: number;
+  savedShare: number;
+  estimatorEnabled: boolean;
+  currencySymbol: string;
+  estimatedValueSaved: number | null;
+  estimatedTotalApiEquiv: number | null;
+  estimatedResetOverheadValue: number | null;
+  matchedCacheTokens: number;
+  unmatchedCacheTokens: number;
+  unmatchedModels: string[];
+  isOfflineEstimate: boolean;
+};
+
+type CacheResetReasonStat = {
+  reason: string;
+  count: number;
+  share: number;
+  overheadTokens: number;
+  avgOverheadTokens: number;
+  avgIdleGapSec: number | null;
+  maxIdleGapSec: number | null;
+  estimatedOverheadValue: number | null;
+};
+
+type CacheResetEvent = {
+  convId: string;
+  convTitle: string | null;
+  reqIndex: number;
+  createdAt: string | null;
+  reason: string;
+  idleGapSec: number | null;
+  prevModel: string;
+  model: string;
+  uncachedInputTokens: number;
+  cacheReadTokens: number;
+  prevCacheReadTokens: number;
+  overheadTokens: number;
+  estimatedOverheadValue: number | null;
+};
+
+type CacheDiagnostics = {
+  totalResets: number;
+  totalOverheadTokens: number;
+  avgOverheadTokens: number;
+  avgIdleGapSec: number | null;
+  maxIdleGapSec: number | null;
+  byReason: CacheResetReasonStat[];
+  recentResets: CacheResetEvent[];
+};
+
+type ModelTierStat = {
+  tier: 'plan' | 'execution' | 'standard';
+  requests: number;
+  requestShare: number;
+  uncachedInputTokens: number;
+  cacheReadTokens: number;
+  totalPromptTokens: number;
+  outputTokens: number;
+  outputShare: number;
+  cacheHitRate: number;
+  warmCacheHitRate: number;
+  cacheResets: number;
+  models: Array<{ model: string; requests: number }>;
+  avgTokensPerSec: number | null;
+  medianTokensPerSec: number | null;
+  peakTokensPerSec: number | null;
+  speedSampleCount: number;
+};
+
+type ModelTiersTelemetry = {
+  hasPlanExecute: boolean;
+  planToExecSwitches: number;
+  execToPlanSwitches: number;
+  modelSwitches: number;
+  multiModelTurns: number;
+  tiers: ModelTierStat[];
 };
 
 type ContextBurn = {
@@ -88,6 +184,7 @@ type LiveState = {
   turnStartedAtMs: number | null;
   lastTurnDurationSec: number | null;
   activeModel: string | null;
+  activeTier?: 'plan' | 'execution' | 'standard' | null;
   conversationId: string | null;
 };
 
@@ -122,10 +219,15 @@ type ConversationSummary = {
   cacheHitRate: number;
   warmCacheHitRate: number;
   cacheResets: number;
+  cacheResetOverheadTokens?: number;
   lastCacheResetAt: string | null;
   lastCacheResetReason: string | null;
   lastCacheResetReqIndex: number | null;
   requestsSinceLastCacheReset: number | null;
+  lastCacheResetOverheadTokens?: number | null;
+  lastCacheResetIdleGapSec?: number | null;
+  cacheSavings?: CacheSavings;
+  activeTier?: string | null;
   currentContextTokens: number;
   currentContextWindow: number;
   currentContextPct: number;
@@ -153,6 +255,8 @@ type ModelBreakdown = {
   peakContextTokens: number;
   contextWindow: number;
   peakContextPct: number;
+  matchedRatePattern?: string | null;
+  estimatedValueSaved?: number | null;
   avgTokensPerSec: number | null;
   medianTokensPerSec: number | null;
   peakTokensPerSec: number | null;
@@ -202,6 +306,7 @@ export type UserSettings = {
   floatingMode: 'pill' | 'card';
   floatingOpacity: number;
   floatingScope: 'conversation' | 'project' | 'global';
+  apiEstimator: ApiEstimatorSettings;
   sounds: {
     enabled: boolean;
     volume: number;
@@ -240,9 +345,13 @@ type UsagePayload = {
     overallCacheHitRate: number;
     warmCacheHitRate: number;
     cacheResets: number;
+    cacheResetOverheadTokens?: number;
     lastCacheResetAt: string | null;
     lastCacheResetReason: string | null;
     requestsSinceLastCacheReset: number | null;
+    lastCacheResetOverheadTokens?: number | null;
+    lastCacheResetIdleGapSec?: number | null;
+    cacheSavings?: CacheSavings;
     peakContextTokens: number;
     peakContextWindow: number;
     peakContextPct: number;
@@ -292,12 +401,16 @@ type UsagePayload = {
     runs: ConversationSummary[];
   };
   tools?: ToolsTelemetry;
+  cacheDiagnostics?: CacheDiagnostics;
+  modelTiers?: ModelTiersTelemetry;
   byModel: ModelBreakdown[];
   conversations: ConversationSummary[];
   selectedConversation:
     | (ConversationSummary & {
         childSubagents: ConversationSummary[];
         tools?: ToolsTelemetry;
+        cacheDiagnostics?: CacheDiagnostics;
+        modelTiers?: ModelTiersTelemetry;
         timelineTotal: number;
         timelineTruncated: boolean;
         timeline: RequestRecord[];
@@ -309,6 +422,17 @@ type StandaloneConfig = {
   token: string;
   alwaysOnTop?: boolean;
 };
+
+const DEFAULT_API_RATES: ApiRateRule[] = [
+  { pattern: 'gemini-4-neon', inputPer1M: 2.5, cacheReadPer1M: 0.25, outputPer1M: 15.0 },
+  { pattern: 'gemini-4-hydrogen', inputPer1M: 1.25, cacheReadPer1M: 0.125, outputPer1M: 10.0 },
+  { pattern: 'gemini-3.8-flash', inputPer1M: 0.3, cacheReadPer1M: 0.03, outputPer1M: 2.5 },
+  { pattern: 'gemini-2.5-pro', inputPer1M: 1.25, cacheReadPer1M: 0.125, outputPer1M: 10.0 },
+  { pattern: 'gemini-2.5-flash', inputPer1M: 0.3, cacheReadPer1M: 0.03, outputPer1M: 2.5 },
+  { pattern: 'claude-opus', inputPer1M: 15.0, cacheReadPer1M: 1.5, outputPer1M: 75.0 },
+  { pattern: 'claude-sonnet', inputPer1M: 3.0, cacheReadPer1M: 0.3, outputPer1M: 15.0 },
+  { pattern: 'gpt-4o', inputPer1M: 2.5, cacheReadPer1M: 1.25, outputPer1M: 10.0 },
+];
 
 const DEFAULT_SETTINGS: UserSettings = {
   theme: 'auto',
@@ -325,6 +449,11 @@ const DEFAULT_SETTINGS: UserSettings = {
   floatingMode: 'pill',
   floatingOpacity: 0.94,
   floatingScope: 'conversation',
+  apiEstimator: {
+    enabled: false,
+    currencySymbol: '$',
+    rates: DEFAULT_API_RATES.map((r) => ({ ...r })),
+  },
   sounds: {
     enabled: true,
     volume: 0.6,
@@ -339,15 +468,17 @@ const DEFAULT_SETTINGS: UserSettings = {
 const standaloneCfg: StandaloneConfig | null =
   ((window as unknown as { __CR_STANDALONE__?: StandaloneConfig }).__CR_STANDALONE__) || null;
 
-const app = standaloneCfg ? null : new App({ name: 'Context Radar', version: '1.1.0' }, {});
+const app = standaloneCfg ? null : new App({ name: 'Context Radar', version: '1.2.0' }, {});
 
 let data: UsagePayload | null = null;
 let settings: UserSettings = structuredClone(DEFAULT_SETTINGS);
+let draftRates: ApiRateRule[] | null = null;
+let ratesDirty = false;
 let settingsInitialized = false;
 let hostContextCache: ReturnType<App['getHostContext']> | undefined;
 
 let scope: 'global' | 'conversation' = 'global';
-let activeTab: 'overview' | 'tools' | 'subagents' | 'conversations' | 'timeline' | 'settings' = 'overview';
+let activeTab: 'overview' | 'cache' | 'tools' | 'subagents' | 'conversations' | 'timeline' | 'settings' = 'overview';
 let selectedDays = 7;
 let selectedConvId: string | null = null;
 let projectFilter: string = 'active';
@@ -446,8 +577,287 @@ function fmtRelativeAge(iso: string | null | undefined): string {
 function fmtResetReason(reason: string | null | undefined): string {
   if (reason === 'compaction') return 'compact';
   if (reason === 'model_switch') return 'model switch';
+  if (reason === 'idle_ttl_15m') return 'idle ≥15m';
+  if (reason === 'idle_ttl_5m') return 'idle 5–15m';
+  if (reason === 'prefix_change') return 'prefix change';
   if (reason === 'ttl_or_prefix_change') return 'TTL/prefix';
   return reason || '';
+}
+
+function fmtCurrency(val: number | null | undefined, sym = '$'): string {
+  if (val === null || val === undefined || !Number.isFinite(val)) return '—';
+  const s = sym || '$';
+  if (val > 0 && val < 0.01) return `${s}${val.toFixed(4)}`;
+  return `${s}${val.toFixed(2)}`;
+}
+
+function fmtGap(sec: number | null | undefined): string {
+  if (sec === null || sec === undefined || !Number.isFinite(sec)) return '—';
+  if (sec < 60) return `${Math.round(sec)}s`;
+  const m = Math.floor(sec / 60);
+  if (m < 60) {
+    const remS = Math.round(sec % 60);
+    return remS >= 10 ? `${m}m ${remS}s` : `${m}m`;
+  }
+  const h = Math.floor(m / 60);
+  const remM = m % 60;
+  return `${h}h ${remM}m`;
+}
+
+function renderTierBadge(tier: string | null | undefined): string {
+  if (tier === 'plan') return '<span class="badge plan">Plan</span>';
+  if (tier === 'execution') return '<span class="badge exec">Exec</span>';
+  return '<span class="badge">Standard</span>';
+}
+
+function renderModelTiersPanel(tiersData: ModelTiersTelemetry | undefined): string {
+  if (!tiersData || !tiersData.tiers?.length) return '';
+  if (!tiersData.hasPlanExecute && tiersData.tiers.length <= 1) return '';
+  const tierColors: Record<string, string> = {
+    plan: '#a78bfa',
+    execution: '#38bdf8',
+    standard: '#64748b',
+  };
+  const tierLabels: Record<string, string> = {
+    plan: 'Plan Mode',
+    execution: 'Execution Mode',
+    standard: 'Standard Turns',
+  };
+
+  return `
+    <div class="panel">
+      <div class="panel-title">
+        <span>Model Tiers (Plan vs. Execution)</span>
+        <div class="controls">
+          ${tiersData.planToExecSwitches > 0 ? `<span class="badge plan">${fmtNum(tiersData.planToExecSwitches)} plan&rarr;exec</span>` : ''}
+          ${tiersData.execToPlanSwitches > 0 ? `<span class="badge exec">${fmtNum(tiersData.execToPlanSwitches)} exec&rarr;plan</span>` : ''}
+          ${tiersData.multiModelTurns > 0 ? `<span class="badge">${fmtNum(tiersData.multiModelTurns)} multi-model turns</span>` : ''}
+        </div>
+      </div>
+      <div class="split-bar" style="margin-bottom:8px" role="img" aria-label="Output share across Plan, Execution, and Standard tiers">
+        ${tiersData.tiers
+          .filter((t) => t.outputShare > 0)
+          .map(
+            (t) =>
+              `<div class="split-seg" style="width:${(t.outputShare * 100).toFixed(1)}%;background:${tierColors[t.tier] || '#64748b'}" title="${tierLabels[t.tier] || t.tier}: ${fmtPct(t.outputShare)} output"></div>`,
+          )
+          .join('')}
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Tier</th>
+              <th class="num">Req</th>
+              <th class="num">Output (Share)</th>
+              <th class="num">Warm Cache</th>
+              <th class="num">Resets</th>
+              <th class="num">Avg tok/s</th>
+              <th>Models</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${tiersData.tiers
+              .map((t) => {
+                const modelsHtml = t.models
+                  .map((m) => `<span class="mono">${esc(m.model)}</span> (${fmtNum(m.requests)})`)
+                  .join(', ');
+                return `<tr>
+                  <td>${renderTierBadge(t.tier)}</td>
+                  <td class="num">${fmtNum(t.requests)} (${fmtPct(t.requestShare)})</td>
+                  <td class="num">${fmtTok(t.outputTokens)} (${fmtPct(t.outputShare)})</td>
+                  <td class="num">${fmtPct(t.warmCacheHitRate)}</td>
+                  <td class="num">${fmtNum(t.cacheResets)}</td>
+                  <td class="num">${t.avgTokensPerSec ?? '—'}</td>
+                  <td>${modelsHtml || '—'}</td>
+                </tr>`;
+              })
+              .join('')}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  `;
+}
+
+function renderCacheTab(
+  savings: CacheSavings | undefined,
+  diagnostics: CacheDiagnostics | undefined,
+): string {
+  const sav: CacheSavings = savings || {
+    tokensSaved: 0,
+    promptTokensTotal: 0,
+    savedShare: 0,
+    estimatorEnabled: settings.apiEstimator.enabled,
+    currencySymbol: settings.apiEstimator.currencySymbol || '$',
+    estimatedValueSaved: null,
+    estimatedTotalApiEquiv: null,
+    estimatedResetOverheadValue: null,
+    matchedCacheTokens: 0,
+    unmatchedCacheTokens: 0,
+    unmatchedModels: [],
+    isOfflineEstimate: true,
+  };
+  const diag: CacheDiagnostics = diagnostics || {
+    totalResets: 0,
+    totalOverheadTokens: 0,
+    avgOverheadTokens: 0,
+    avgIdleGapSec: null,
+    maxIdleGapSec: null,
+    byReason: [],
+    recentResets: [],
+  };
+
+  const reasonColors: Record<string, string> = {
+    idle_ttl_15m: '#f59e0b',
+    idle_ttl_5m: '#fbbf24',
+    model_switch: '#a78bfa',
+    compaction: '#38bdf8',
+    prefix_change: '#ef4444',
+    ttl_or_prefix_change: '#94a3b8',
+  };
+
+  return `
+    <div class="panel">
+      <div class="panel-title">
+        <span>Cache Savings &amp; Offline API-Equivalent Estimator</span>
+        <div class="controls">
+          <span class="badge ok">${fmtTok(sav.tokensSaved)} cached (${fmtPct(sav.savedShare)})</span>
+          ${
+            !sav.estimatorEnabled
+              ? `<button type="button" data-open-settings-est="1" class="btn-outline btn-sm">Enable API Estimator in Settings</button>`
+              : `<span class="badge accent">Est. Saved*: ~${esc(fmtCurrency(sav.estimatedValueSaved, sav.currencySymbol))}</span>`
+          }
+        </div>
+      </div>
+      <div class="kpi-grid">
+        <div class="card">
+          <div class="card-label"><span>Tokens Saved by Cache</span><span class="badge ok">${fmtPct(sav.savedShare)}</span></div>
+          <div class="card-value">${fmtTok(sav.tokensSaved)}</div>
+          <div class="card-sub">Out of ${fmtTok(sav.promptTokensTotal)} total prompt tokens</div>
+        </div>
+        <div class="card">
+          <div class="card-label"><span>Reset Uncached Overhead</span><span class="badge ${diag.totalResets > 0 ? 'warn' : 'ok'}">${fmtNum(diag.totalResets)} resets</span></div>
+          <div class="card-value">${fmtTok(diag.totalOverheadTokens)}</div>
+          <div class="card-sub">Avg ${fmtTok(diag.avgOverheadTokens)}/reset${diag.avgIdleGapSec !== null ? ` &middot; Avg gap ${fmtGap(diag.avgIdleGapSec)}` : ''}</div>
+        </div>
+        <div class="card">
+          <div class="card-label"><span>API-Equivalent Value*</span><span class="badge">${sav.estimatorEnabled ? 'Offline Est.' : 'Disabled'}</span></div>
+          <div class="card-value">${sav.estimatorEnabled ? `~${esc(fmtCurrency(sav.estimatedValueSaved, sav.currencySymbol))}` : '—'}</div>
+          <div class="card-sub">${
+            sav.estimatorEnabled
+              ? `Total est: ~${esc(fmtCurrency(sav.estimatedTotalApiEquiv, sav.currencySymbol))} &middot; Reset cost: ~${esc(fmtCurrency(sav.estimatedResetOverheadValue, sav.currencySymbol))}`
+              : 'Optional per-model rate estimator in Settings'
+          }</div>
+        </div>
+      </div>
+      ${
+        sav.estimatorEnabled
+          ? `<div class="disclaimer-note" style="margin-top:8px">* <strong>Offline API-rate estimate:</strong> Computed locally from your configurable per-1M token rate rules in Settings, not Antigravity subscription billing.${
+              sav.unmatchedModels.length
+                ? ` Unmatched models (not included in currency total): <span class="mono">${esc(sav.unmatchedModels.join(', '))}</span>.`
+                : ''
+            }</div>`
+          : ''
+      }
+    </div>
+
+    <div class="panel">
+      <div class="panel-title">
+        <span>Cache Reset Root-Cause &amp; Idle-Gap Breakdown</span>
+        ${diag.maxIdleGapSec !== null ? `<span class="badge">Max idle gap: ${fmtGap(diag.maxIdleGapSec)}</span>` : ''}
+      </div>
+      ${
+        diag.byReason.length
+          ? `
+        <div class="split-bar" style="margin-bottom:8px" role="img" aria-label="Cache reset breakdown by root cause">
+          ${diag.byReason
+            .filter((r) => r.share > 0)
+            .map(
+              (r) =>
+                `<div class="split-seg" style="width:${(r.share * 100).toFixed(1)}%;background:${reasonColors[r.reason] || '#94a3b8'}" title="${fmtResetReason(r.reason)}: ${r.count} resets (${fmtPct(r.share)})"></div>`,
+            )
+            .join('')}
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Cause</th>
+                <th class="num">Resets</th>
+                <th class="num">Share</th>
+                <th class="num">Uncached Overhead</th>
+                <th class="num">Avg Overhead</th>
+                <th class="num">Avg Gap</th>
+                <th class="num">Max Gap</th>
+                ${sav.estimatorEnabled ? '<th class="num">Est. Overhead*</th>' : ''}
+              </tr>
+            </thead>
+            <tbody>
+              ${diag.byReason
+                .map(
+                  (r) => `<tr>
+                <td><span class="dot" style="background:${reasonColors[r.reason] || '#94a3b8'}"></span>${esc(fmtResetReason(r.reason))} <span class="mono" style="font-size:10.5px;color:var(--text-tertiary)">(${esc(r.reason)})</span></td>
+                <td class="num">${fmtNum(r.count)}</td>
+                <td class="num">${fmtPct(r.share)}</td>
+                <td class="num">${fmtTok(r.overheadTokens)}</td>
+                <td class="num">${fmtTok(r.avgOverheadTokens)}</td>
+                <td class="num">${fmtGap(r.avgIdleGapSec)}</td>
+                <td class="num">${fmtGap(r.maxIdleGapSec)}</td>
+                ${sav.estimatorEnabled ? `<td class="num">${esc(fmtCurrency(r.estimatedOverheadValue, sav.currencySymbol))}</td>` : ''}
+              </tr>`,
+                )
+                .join('')}
+            </tbody>
+          </table>
+        </div>
+      `
+          : '<div class="empty">No cache resets recorded in this scope.</div>'
+      }
+    </div>
+
+    <div class="panel">
+      <div class="panel-title"><span>Recent Cache Resets (Latest 20)</span></div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Conversation</th>
+              <th class="num">Req #</th>
+              <th>Cause</th>
+              <th class="num">Idle Gap</th>
+              <th>Model</th>
+              <th class="num">Prev Cached</th>
+              <th class="num">Fresh / Overhead</th>
+              ${sav.estimatorEnabled ? '<th class="num">Est. Cost*</th>' : ''}
+              <th>Time</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${
+              diag.recentResets.length
+                ? diag.recentResets
+                    .map(
+                      (ev) => `<tr class="clickable" data-conv-id="${esc(ev.convId)}">
+                  <td style="max-width:220px;overflow:hidden;text-overflow:ellipsis">${esc(ev.convTitle || ev.convId.slice(0, 8))}</td>
+                  <td class="num">#${ev.reqIndex}</td>
+                  <td><span class="badge warn">${esc(fmtResetReason(ev.reason))}</span></td>
+                  <td class="num">${fmtGap(ev.idleGapSec)}</td>
+                  <td class="mono">${ev.prevModel !== ev.model ? `${esc(ev.prevModel)} &rarr; ${esc(ev.model)}` : esc(ev.model)}</td>
+                  <td class="num">${fmtTok(ev.prevCacheReadTokens)}</td>
+                  <td class="num">${fmtTok(ev.uncachedInputTokens)} (+${fmtTok(ev.overheadTokens)})</td>
+                  ${sav.estimatorEnabled ? `<td class="num">${esc(fmtCurrency(ev.estimatedOverheadValue, sav.currencySymbol))}</td>` : ''}
+                  <td>${fmtTime(ev.createdAt)}</td>
+                </tr>`,
+                    )
+                    .join('')
+                : `<tr><td colspan="${sav.estimatorEnabled ? 9 : 8}" class="empty">No cache resets recorded in this scope.</td></tr>`
+            }
+          </tbody>
+        </table>
+      </div>
+    </div>
+  `;
 }
 
 function fmtSec(sec: number | null | undefined): string {
@@ -578,11 +988,18 @@ async function apiFetchUsage(
 }
 
 async function apiSaveSettings(
-  patch: Partial<UserSettings> & { sounds?: Partial<UserSettings['sounds']> },
+  patch: Partial<UserSettings> & {
+    sounds?: Partial<UserSettings['sounds']>;
+    apiEstimator?: Partial<UserSettings['apiEstimator']>;
+  },
 ) {
   settings = {
     ...settings,
     ...patch,
+    apiEstimator: {
+      ...settings.apiEstimator,
+      ...(patch.apiEstimator || {}),
+    },
     sounds: {
       ...settings.sounds,
       ...(patch.sounds || {}),
@@ -613,8 +1030,15 @@ async function apiSaveSettings(
       const out = res?.structuredContent as { settings?: UserSettings } | undefined;
       if (out?.settings) settings = out.settings;
     }
+    if (patch.apiEstimator && patch.apiEstimator.rates) {
+      draftRates = structuredClone(settings.apiEstimator.rates);
+      ratesDirty = false;
+    }
     applyUserTheme();
     render();
+    if (patch.apiEstimator) {
+      void refreshData(selectedDays, userPinnedConv ? selectedConvId : null, { silent: true });
+    }
   } catch (err) {
     lastError = err instanceof Error ? err.message : String(err);
     render();
@@ -710,6 +1134,9 @@ function handlePayloadUpdate(next: UsagePayload) {
   if (next.settings && !settingsInitialized) {
     settings = next.settings;
     settingsInitialized = true;
+    if (!ratesDirty) {
+      draftRates = structuredClone(settings.apiEstimator?.rates || DEFAULT_API_RATES);
+    }
     includeSubagentsInConvTab = settings.showSubagentsInConversations;
     if (!projectFilterInitialized) {
       projectFilter =
@@ -722,6 +1149,8 @@ function handlePayloadUpdate(next: UsagePayload) {
     }
     applyUserTheme();
     configureAutoRefreshTimer(standaloneCfg ? true : settings.autoRefreshEnabled);
+  } else if (next.settings && !ratesDirty) {
+    draftRates = structuredClone(next.settings.apiEstimator?.rates || DEFAULT_API_RATES);
   }
 
   const nextProjKey = next.selectedProjectId || next.activeProjectId || null;
@@ -1109,6 +1538,65 @@ function renderSettingsPage(): string {
             )
             .join('')}
         </div>
+      <div class="setting-group" style="margin-top:0">
+        <div class="setting-group-title" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px">
+          <span>API-Equivalent Savings Estimator (Optional &middot; Offline)</span>
+          <div class="controls">
+            <button type="button" id="btn-add-rate" class="btn-outline btn-sm">+ Add Model Rate</button>
+            <button type="button" id="btn-save-rates" class="btn-outline btn-sm ${ratesDirty ? 'active' : ''}">Save Rates</button>
+            <button type="button" id="btn-reset-rates" class="btn-outline btn-sm">Reset Default Rates</button>
+          </div>
+        </div>
+        <div class="setting-row">
+          <label><input type="checkbox" id="set-est-enabled" ${settings.apiEstimator?.enabled ? 'checked' : ''}/> Enable offline API-equivalent value estimate</label>
+          <span style="display:inline-flex;align-items:center;gap:6px">
+            <span>Currency</span>
+            <input type="text" id="set-est-currency" maxlength="4" value="${esc(settings.apiEstimator?.currencySymbol || '$')}" style="width:48px;text-align:center" class="rate-input" />
+          </span>
+        </div>
+        <div class="disclaimer-note">Estimates use your editable per-1M-token reference rates locally. This is an <strong>offline API-rate estimate only</strong> &mdash; not Antigravity subscription billing or server quotas.</div>
+        ${
+          (() => {
+            const activeSavings = data?.summary?.cacheSavings;
+            const unmatched = activeSavings?.unmatchedModels || [];
+            if (!unmatched.length) return '';
+            return `<div class="controls" style="font-size:11px;color:var(--text-secondary)">
+              <span>Unmatched models:</span>
+              ${unmatched
+                .map(
+                  (um) =>
+                    `<button type="button" class="btn-outline btn-sm" data-quick-rate="${esc(um)}">+ Add ${esc(um)}</button>`,
+                )
+                .join('')}
+            </div>`;
+          })()
+        }
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Model Pattern</th>
+                <th class="num">Input /1M</th>
+                <th class="num">Cache Read /1M</th>
+                <th class="num">Output /1M</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody>
+              ${(draftRates || settings.apiEstimator?.rates || DEFAULT_API_RATES)
+                .map(
+                  (r, idx) => `<tr>
+                <td><input type="text" class="rate-input mono" data-rate-idx="${idx}" data-rate-field="pattern" value="${esc(r.pattern)}" style="min-width:140px" /></td>
+                <td class="num"><input type="number" step="0.01" min="0" max="1000" class="rate-input num" data-rate-idx="${idx}" data-rate-field="inputPer1M" value="${r.inputPer1M}" style="width:74px" /></td>
+                <td class="num"><input type="number" step="0.005" min="0" max="1000" class="rate-input num" data-rate-idx="${idx}" data-rate-field="cacheReadPer1M" value="${r.cacheReadPer1M}" style="width:74px" /></td>
+                <td class="num"><input type="number" step="0.01" min="0" max="1000" class="rate-input num" data-rate-idx="${idx}" data-rate-field="outputPer1M" value="${r.outputPer1M}" style="width:74px" /></td>
+                <td><button type="button" class="btn-outline btn-sm" data-remove-rate="${idx}" title="Remove rate">&times;</button></td>
+              </tr>`,
+                )
+                .join('')}
+            </tbody>
+          </table>
+        </div>
       </div>
     </div>
   `;
@@ -1225,12 +1713,14 @@ function render() {
   });
 
   const live = data.liveState;
+  const activeTierLabel =
+    live?.activeTier === 'plan' ? 'Plan' : live?.activeTier === 'execution' ? 'Exec' : '';
   const liveBadgeHtml =
     live?.status === 'running'
       ? `<span class="badge ok"><span class="live-dot"></span>Running${live.elapsedSec !== null ? ` · ${live.elapsedSec}s` : ''}</span>`
       : `<span class="badge">Idle${live?.lastTurnDurationSec !== null && live?.lastTurnDurationSec !== undefined ? ` · ${fmtSec(live.lastTurnDurationSec)}` : ''}</span>`;
   const activeModelHtml = live?.activeModel
-    ? `<span class="badge mono">${esc(live.activeModel)}</span>`
+    ? `<span class="badge mono">${activeTierLabel ? `[${activeTierLabel}] ` : ''}${esc(live.activeModel)}</span>`
     : '';
 
   const ctxBurn = (scope === 'conversation' && sel ? sel.contextBurn : data.summary.contextBurn) || null;
@@ -1252,9 +1742,31 @@ function render() {
     scope === 'conversation' && sel
       ? sel.requestsSinceLastCacheReset
       : data.summary.requestsSinceLastCacheReset;
+  const lastResetOverhead =
+    scope === 'conversation' && sel
+      ? sel.lastCacheResetOverheadTokens
+      : data.summary.lastCacheResetOverheadTokens;
   const lastResetLine = lastResetAt
-    ? `Last reset: ${fmtRelativeAge(lastResetAt)}${lastResetReason ? ` · ${fmtResetReason(lastResetReason)}` : ''}${reqsSinceReset !== null && reqsSinceReset !== undefined ? ` (${reqsSinceReset} req ago)` : ''}`
+    ? `Last reset: ${fmtRelativeAge(lastResetAt)}${lastResetReason ? ` · ${fmtResetReason(lastResetReason)}` : ''}${lastResetOverhead ? ` (+${fmtTok(lastResetOverhead)})` : ''}${reqsSinceReset !== null && reqsSinceReset !== undefined ? ` · ${reqsSinceReset} req ago` : ''}`
     : 'No resets recorded';
+
+  const activeSavings =
+    (scope === 'conversation' && sel?.cacheSavings ? sel.cacheSavings : data.summary.cacheSavings) ||
+    undefined;
+  const activeDiagnostics =
+    (scope === 'conversation' && sel?.cacheDiagnostics
+      ? sel.cacheDiagnostics
+      : data.cacheDiagnostics) || undefined;
+  const activeModelTiers =
+    (scope === 'conversation' && sel?.modelTiers ? sel.modelTiers : data.modelTiers) || undefined;
+  const savedLine = activeSavings
+    ? `Saved: ${fmtTok(activeSavings.tokensSaved)} tok (${fmtPct(activeSavings.savedShare)})${
+        activeSavings.estimatorEnabled && activeSavings.estimatedValueSaved !== null
+          ? ` · ~${fmtCurrency(activeSavings.estimatedValueSaved, activeSavings.currencySymbol)} API est.`
+          : ''
+      }`
+    : `Overall: ${fmtPct(cacheOverall)} · ${fmtTok(activeMetrics.cacheReadTokens)} cached / ${fmtTok(activeMetrics.uncachedInputTokens)} fresh`;
+  const estColActive = Boolean(settings.apiEstimator?.enabled);
 
   const themeLabel =
     settings.theme === 'auto' ? 'Auto' : settings.theme === 'light' ? 'Light' : 'Dark';
@@ -1375,7 +1887,7 @@ function render() {
       <div class="card">
         <div class="card-label"><span>Cache Efficiency</span><span class="badge ${activeMetrics.cacheResets > 0 ? 'warn' : 'ok'}">${activeMetrics.cacheResets} resets</span></div>
         <div class="card-value">${fmtPct(activeMetrics.warmCacheHitRate)} <span style="font-size:13px;font-weight:500;color:var(--text-secondary)">warm</span></div>
-        <div class="card-sub">Overall: ${fmtPct(cacheOverall)} &middot; ${fmtTok(activeMetrics.cacheReadTokens)} cached / ${fmtTok(activeMetrics.uncachedInputTokens)} fresh</div>
+        <div class="card-sub">${esc(savedLine)}</div>
         <div class="card-sub" style="color:var(--text-tertiary)">${esc(lastResetLine)}</div>
       </div>
 
@@ -1390,6 +1902,7 @@ function render() {
 
     <div class="tabs">
       <button type="button" data-tab="overview" class="${activeTab === 'overview' ? 'active' : ''}">Overview</button>
+      <button type="button" data-tab="cache" class="${activeTab === 'cache' ? 'active' : ''}">Cache (${fmtNum(activeMetrics.cacheResets)})</button>
       <button type="button" data-tab="tools" class="${activeTab === 'tools' ? 'active' : ''}">Tools (${fmtNum(activeTools.summary.totalCalls)})</button>
       <button type="button" data-tab="subagents" class="${activeTab === 'subagents' ? 'active' : ''}">Subagents (${data.summary.subagentRuns ?? subRuns.length})</button>
       <button type="button" data-tab="conversations" class="${activeTab === 'conversations' ? 'active' : ''}">Conversations (${includeSubagentsInConvTab ? data.conversations.length : mainConvCount})</button>
@@ -1398,6 +1911,7 @@ function render() {
     </div>
 
     ${activeTab === 'settings' ? renderSettingsPage() : ''}
+    ${activeTab === 'cache' ? renderCacheTab(activeSavings, activeDiagnostics) : ''}
 
     ${
       activeTab === 'overview'
@@ -1471,6 +1985,8 @@ function render() {
 
       ${renderTimeSplitPanel(activeTools.timeSplit, true)}
 
+      ${renderModelTiersPanel(activeModelTiers)}
+
       <div class="panel">
         <div class="panel-title"><span>Model Breakdown</span></div>
         <div class="table-wrap">
@@ -1483,6 +1999,7 @@ function render() {
                 <th class="num">Fresh</th>
                 <th class="num">Output</th>
                 <th class="num">Cache Hit</th>
+                ${estColActive ? '<th class="num">Est. Saved*</th>' : ''}
                 <th class="num">Peak Ctx</th>
                 <th class="num">Avg tok/s</th>
               </tr>
@@ -1499,16 +2016,18 @@ function render() {
                     <td class="num">${fmtTok(m.uncachedInputTokens)}</td>
                     <td class="num">${fmtTok(m.outputTokens)}</td>
                     <td class="num">${fmtPct(m.cacheHitRate)}</td>
+                    ${estColActive ? `<td class="num">${esc(fmtCurrency(m.estimatedValueSaved, settings.apiEstimator?.currencySymbol || '$'))}</td>` : ''}
                     <td class="num">${fmtTok(m.peakContextTokens)} (${m.peakContextPct}%)</td>
                     <td class="num">${m.avgTokensPerSec ?? '—'}</td>
                   </tr>`,
                       )
                       .join('')
-                  : '<tr><td colspan="8" class="empty">No model calls recorded in this window.</td></tr>'
+                  : `<tr><td colspan="${estColActive ? 9 : 8}" class="empty">No model calls recorded in this window.</td></tr>`
               }
             </tbody>
           </table>
         </div>
+        ${estColActive ? '<div class="setting-desc" style="margin-top:6px">* Offline API-rate estimate using configurable Settings rates, not Antigravity billing.</div>' : ''}
       </div>
     `
         : ''
@@ -1792,13 +2311,25 @@ function render() {
                         (r) => `<tr>
                     <td class="num">${r.index}</td>
                     <td>${fmtTime(r.createdAt)}</td>
-                    <td class="mono">${esc(r.model)}</td>
+                    <td class="mono">${esc(r.model)}${sel?.modelTiers?.hasPlanExecute && r.tier ? ` ${renderTierBadge(r.tier)}` : ''}</td>
                     <td class="num">${fmtTok(r.contextTokens)} (${r.contextPct}%)</td>
                     <td class="num">${fmtTok(r.cacheReadTokens)}</td>
                     <td class="num">${fmtTok(r.uncachedInputTokens)}</td>
                     <td class="num">${fmtNum(r.outputTokens)}</td>
                     <td class="num">${r.tokensPerSec ?? '—'} ${r.speedSource ? `<span class="badge ${r.speedSource === 'hook' ? 'ok' : ''}">${r.speedSource === 'hook' ? 'hook' : 'est'}</span>` : ''}</td>
-                    <td>${r.flags.map((f) => `<span class="badge ${f === 'cache_reset' ? 'warn' : ''}">${esc(f)}${f === 'cache_reset' && r.cacheResetReason ? `: ${esc(r.cacheResetReason)}` : ''}</span>`).join(' ')}</td>
+                    <td>${r.flags
+                      .map((f) => {
+                        if (f === 'cache_reset') {
+                          const parts = [fmtResetReason(r.cacheResetReason || 'ttl_or_prefix_change')];
+                          if (r.idleGapSec !== null && r.idleGapSec !== undefined) parts.push(fmtGap(r.idleGapSec));
+                          if (r.cacheResetOverheadTokens) parts.push(`+${fmtTok(r.cacheResetOverheadTokens)}`);
+                          return `<span class="badge warn">reset: ${esc(parts.join(' · '))}</span>`;
+                        }
+                        if (f === 'exit_plan') return '<span class="badge plan">exit_plan</span>';
+                        if (f === 'enter_plan') return '<span class="badge exec">enter_plan</span>';
+                        return `<span class="badge">${esc(f)}</span>`;
+                      })
+                      .join(' ')}</td>
                   </tr>`,
                       )
                       .join('')
@@ -1865,6 +2396,7 @@ function render() {
       const t = btn.dataset.tab;
       if (
         t === 'overview' ||
+        t === 'cache' ||
         t === 'tools' ||
         t === 'subagents' ||
         t === 'conversations' ||
@@ -1901,7 +2433,99 @@ function render() {
   });
 
   document.getElementById('btn-reset-settings')?.addEventListener('click', () => {
+    draftRates = structuredClone(DEFAULT_API_RATES);
+    ratesDirty = false;
     void apiSaveSettings(structuredClone(DEFAULT_SETTINGS));
+  });
+
+  root.querySelectorAll<HTMLButtonElement>('button[data-open-settings-est]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      activeTab = 'settings';
+      render();
+      document.getElementById('set-est-enabled')?.focus();
+    });
+  });
+
+  document.getElementById('set-est-enabled')?.addEventListener('change', (ev) => {
+    const checked = (ev.target as HTMLInputElement).checked;
+    void apiSaveSettings({ apiEstimator: { enabled: checked } });
+  });
+
+  document.getElementById('set-est-currency')?.addEventListener('change', (ev) => {
+    const val = (ev.target as HTMLInputElement).value.trim() || '$';
+    void apiSaveSettings({ apiEstimator: { currencySymbol: val.slice(0, 4) } });
+  });
+
+  root.querySelectorAll<HTMLInputElement>('input[data-rate-idx]').forEach((inp) => {
+    inp.addEventListener('input', () => {
+      const idx = Number(inp.dataset.rateIdx);
+      const field = inp.dataset.rateField as keyof ApiRateRule;
+      if (!Number.isInteger(idx) || !field) return;
+      if (!draftRates) {
+        draftRates = structuredClone(settings.apiEstimator?.rates || DEFAULT_API_RATES);
+      }
+      if (!draftRates[idx]) return;
+      if (field === 'pattern') {
+        draftRates[idx].pattern = inp.value;
+      } else {
+        const num = Number(inp.value);
+        draftRates[idx][field] = Number.isFinite(num) ? num : 0;
+      }
+      ratesDirty = true;
+      document.getElementById('btn-save-rates')?.classList.add('active');
+    });
+  });
+
+  document.getElementById('btn-add-rate')?.addEventListener('click', () => {
+    if (!draftRates) {
+      draftRates = structuredClone(settings.apiEstimator?.rates || DEFAULT_API_RATES);
+    }
+    draftRates.push({ pattern: 'custom-model', inputPer1M: 1.0, cacheReadPer1M: 0.1, outputPer1M: 5.0 });
+    ratesDirty = true;
+    render();
+  });
+
+  root.querySelectorAll<HTMLButtonElement>('button[data-quick-rate]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const pat = btn.dataset.quickRate;
+      if (!pat) return;
+      if (!draftRates) {
+        draftRates = structuredClone(settings.apiEstimator?.rates || DEFAULT_API_RATES);
+      }
+      draftRates.push({ pattern: pat, inputPer1M: 1.0, cacheReadPer1M: 0.1, outputPer1M: 5.0 });
+      ratesDirty = true;
+      render();
+    });
+  });
+
+  root.querySelectorAll<HTMLButtonElement>('button[data-remove-rate]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const idx = Number(btn.dataset.removeRate);
+      if (!Number.isInteger(idx)) return;
+      if (!draftRates) {
+        draftRates = structuredClone(settings.apiEstimator?.rates || DEFAULT_API_RATES);
+      }
+      draftRates.splice(idx, 1);
+      ratesDirty = true;
+      render();
+    });
+  });
+
+  document.getElementById('btn-save-rates')?.addEventListener('click', () => {
+    const nextRates = (draftRates || settings.apiEstimator?.rates || DEFAULT_API_RATES).map((r) => ({
+      ...r,
+    }));
+    ratesDirty = false;
+    void apiSaveSettings({ apiEstimator: { rates: nextRates } });
+    notifyNotice('Saved API rate rules');
+  });
+
+  document.getElementById('btn-reset-rates')?.addEventListener('click', () => {
+    const nextRates = DEFAULT_API_RATES.map((r) => ({ ...r }));
+    draftRates = structuredClone(nextRates);
+    ratesDirty = false;
+    void apiSaveSettings({ apiEstimator: { rates: nextRates } });
+    notifyNotice('Reset API rate rules to defaults');
   });
 
   document.getElementById('btn-float')?.addEventListener('click', () => {

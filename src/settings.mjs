@@ -2,6 +2,17 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
+export const DEFAULT_API_RATES = [
+  { pattern: 'gemini-4-neon', inputPer1M: 2.5, cacheReadPer1M: 0.25, outputPer1M: 15.0 },
+  { pattern: 'gemini-4-hydrogen', inputPer1M: 1.25, cacheReadPer1M: 0.125, outputPer1M: 10.0 },
+  { pattern: 'gemini-3.8-flash', inputPer1M: 0.3, cacheReadPer1M: 0.03, outputPer1M: 2.5 },
+  { pattern: 'gemini-2.5-pro', inputPer1M: 1.25, cacheReadPer1M: 0.125, outputPer1M: 10.0 },
+  { pattern: 'gemini-2.5-flash', inputPer1M: 0.3, cacheReadPer1M: 0.03, outputPer1M: 2.5 },
+  { pattern: 'claude-opus', inputPer1M: 15.0, cacheReadPer1M: 1.5, outputPer1M: 75.0 },
+  { pattern: 'claude-sonnet', inputPer1M: 3.0, cacheReadPer1M: 0.3, outputPer1M: 15.0 },
+  { pattern: 'gpt-4o', inputPer1M: 2.5, cacheReadPer1M: 1.25, outputPer1M: 10.0 },
+];
+
 export const DEFAULT_SETTINGS = {
   theme: 'auto',
   projectScope: 'active',
@@ -17,6 +28,11 @@ export const DEFAULT_SETTINGS = {
   floatingMode: 'pill',
   floatingOpacity: 0.94,
   floatingScope: 'conversation',
+  apiEstimator: {
+    enabled: false,
+    currencySymbol: '$',
+    rates: DEFAULT_API_RATES.map((r) => ({ ...r })),
+  },
   sounds: {
     enabled: true,
     volume: 0.6,
@@ -49,9 +65,39 @@ function clamp(n, min, max, fallback) {
   return Math.min(max, Math.max(min, num));
 }
 
+function round4Rate(n) {
+  return Math.round(n * 10000) / 10000;
+}
+
+export function normalizeApiRates(rawRates) {
+  if (!Array.isArray(rawRates)) {
+    return DEFAULT_API_RATES.map((r) => ({ ...r }));
+  }
+  const out = [];
+  const seen = new Set();
+  for (const entry of rawRates) {
+    if (out.length >= 40) break;
+    if (!entry || typeof entry !== 'object') continue;
+    const rawPat = typeof entry.pattern === 'string' ? entry.pattern.trim() : '';
+    if (!rawPat) continue;
+    const pattern = rawPat.slice(0, 80);
+    const key = pattern.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({
+      pattern,
+      inputPer1M: round4Rate(clamp(entry.inputPer1M, 0, 1000, 0)),
+      cacheReadPer1M: round4Rate(clamp(entry.cacheReadPer1M, 0, 1000, 0)),
+      outputPer1M: round4Rate(clamp(entry.outputPer1M, 0, 1000, 0)),
+    });
+  }
+  return out;
+}
+
 export function normalizeSettings(raw = {}) {
   const src = raw && typeof raw === 'object' ? raw : {};
   const rawSounds = src.sounds && typeof src.sounds === 'object' ? src.sounds : {};
+  const rawEst = src.apiEstimator && typeof src.apiEstimator === 'object' ? src.apiEstimator : {};
 
   const theme = VALID_THEMES.has(src.theme) ? src.theme : DEFAULT_SETTINGS.theme;
   const projectScope = VALID_PROJECT_SCOPES.has(src.projectScope)
@@ -86,6 +132,8 @@ export function normalizeSettings(raw = {}) {
     Math.round(clamp(src.floatingOpacity, 0.35, 1.0, DEFAULT_SETTINGS.floatingOpacity) * 100) / 100;
 
   const vol = clamp(rawSounds.volume, 0, 1, DEFAULT_SETTINGS.sounds.volume);
+  const rawCurr = typeof rawEst.currencySymbol === 'string' ? rawEst.currencySymbol.trim() : '';
+  const currencySymbol = rawCurr ? rawCurr.slice(0, 4) : DEFAULT_SETTINGS.apiEstimator.currencySymbol;
 
   return {
     theme,
@@ -112,6 +160,14 @@ export function normalizeSettings(raw = {}) {
     floatingMode,
     floatingOpacity,
     floatingScope,
+    apiEstimator: {
+      enabled:
+        typeof rawEst.enabled === 'boolean'
+          ? rawEst.enabled
+          : DEFAULT_SETTINGS.apiEstimator.enabled,
+      currencySymbol,
+      rates: normalizeApiRates(rawEst.rates),
+    },
     sounds: {
       enabled:
         typeof rawSounds.enabled === 'boolean'
@@ -164,6 +220,10 @@ export function saveSettings(dataDir = null, patch = {}) {
   const merged = normalizeSettings({
     ...current,
     ...p,
+    apiEstimator: {
+      ...current.apiEstimator,
+      ...(p.apiEstimator && typeof p.apiEstimator === 'object' ? p.apiEstimator : {}),
+    },
     sounds: {
       ...current.sounds,
       ...(p.sounds && typeof p.sounds === 'object' ? p.sounds : {}),

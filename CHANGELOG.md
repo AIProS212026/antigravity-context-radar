@@ -5,6 +5,19 @@ All notable changes to **Antigravity Context Radar** will be documented in this 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.0] - 2026-12-16
+
+### Added
+- **Cache Savings & Optional API-Equivalent Estimator** (`src/settings.mjs`, `src/metrics.mjs`, `src/ui/app.ts`, `widgets/floating_widget.ps1`):
+  - Tracks cumulative `cache_read_tokens` served from prompt cache as **Tokens Saved by Cache** and share of prompt tokens across Overview, the new `Cache` tab, `/api/hud`, and Markdown/CLI reports.
+  - Adds an optional, configurable **API-Equivalent Savings Estimator** in **Settings** (`apiEstimator`) with editable per-1M model pattern rates and an explicit disclaimer that values are local offline API-rate estimates, not Antigravity subscription billing or server quotas.
+- **Cache Reset Root-Cause & Idle-Gap Diagnostics (`Cache` tab)** (`src/metrics.mjs`, `src/ui/app.ts`, `widgets/floating_widget.ps1`):
+  - Splits cache resets into `model_switch`, `compaction`, `idle_ttl_15m` (`≥15m` idle gap), `idle_ttl_5m` (`5–15m` idle gap), and `prefix_change` (`<5m` active gap), measuring exact inter-request idle gaps and uncached re-prefill overhead tokens (`cacheResetOverheadTokens`).
+  - Adds a dedicated **Cache** dashboard tab with reset root-cause distribution, overhead totals, and clickable latest-20 reset events jumping to the conversation Timeline.
+- **Plan vs. Execution Model Tier Breakdown (`Overview` & `Timeline` tabs)** (`src/metrics.mjs`, `src/ui/app.ts`, `widgets/floating_widget.ps1`):
+  - Parses `exit_plan_mode`, `enter_plan_mode`, `[plan review]`, and per-turn model switches via a two-pass state machine (`plan`, `execution`, `standard`) without misclassifying standard turns in multi-mode sessions.
+  - Compares `requests`, `outputShare`, `warmCacheHitRate`, `cacheResets`, and `avg tok/s` by tier on **Overview** (`renderModelTiersPanel`), marks Timeline requests & switches (`exit_plan` / `enter_plan`), and surfaces active tier (`[PLAN]` / `[EXEC]`) in the dashboard header and Floating HUD.
+
 ## [1.1.0] - 2026-12-07
 
 ### Added

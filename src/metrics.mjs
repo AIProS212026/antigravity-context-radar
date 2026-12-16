@@ -554,6 +554,285 @@ function buildToolsPayload(toolMap, slowList, timeSplit) {
   };
 }
 
+export function matchModelRate(modelName, rates) {
+  if (!modelName || !Array.isArray(rates)) return null;
+  const m = String(modelName).trim().toLowerCase();
+  if (!m || m === 'unknown') return null;
+  let best = null;
+  let bestLen = -1;
+  for (const r of rates) {
+    if (!r || typeof r.pattern !== 'string') continue;
+    const pat = r.pattern.trim().toLowerCase();
+    if (!pat) continue;
+    if (m.includes(pat) && pat.length > bestLen) {
+      bestLen = pat.length;
+      best = r;
+    }
+  }
+  return best;
+}
+
+function computeCacheSavingsFromByModel(byModelList, resetEvents, apiEstimator) {
+  const estEnabled = Boolean(apiEstimator?.enabled);
+  const rates = Array.isArray(apiEstimator?.rates) ? apiEstimator.rates : [];
+  const currencySymbol =
+    typeof apiEstimator?.currencySymbol === 'string' && apiEstimator.currencySymbol.trim()
+      ? apiEstimator.currencySymbol.trim()
+      : '$';
+
+  let tokensSaved = 0;
+  let promptTokensTotal = 0;
+  let matchedCacheTokens = 0;
+  let unmatchedCacheTokens = 0;
+  let savedVal = 0;
+  let totalVal = 0;
+  let resetOverheadVal = 0;
+  const unmatchedModels = new Set();
+
+  for (const m of byModelList || []) {
+    const uncached = Number(m.uncachedInputTokens || 0);
+    const cached = Number(m.cacheReadTokens || 0);
+    const output = Number(m.outputTokens || 0);
+    tokensSaved += cached;
+    promptTokensTotal += uncached + cached;
+
+    const rate = matchModelRate(m.model, rates);
+    if (rate) {
+      matchedCacheTokens += cached;
+      savedVal +=
+        (cached / 1e6) * Math.max(0, Number(rate.inputPer1M || 0) - Number(rate.cacheReadPer1M || 0));
+      totalVal +=
+        (uncached / 1e6) * Number(rate.inputPer1M || 0) +
+        (cached / 1e6) * Number(rate.cacheReadPer1M || 0) +
+        (output / 1e6) * Number(rate.outputPer1M || 0);
+    } else {
+      unmatchedCacheTokens += cached;
+      if (m.model && m.model !== 'unknown') {
+        unmatchedModels.add(m.model);
+      }
+    }
+  }
+
+  for (const ev of resetEvents || []) {
+    const overhead = Number(ev.overheadTokens || 0);
+    if (overhead <= 0) continue;
+    const rate = matchModelRate(ev.model, rates);
+    if (rate) {
+      resetOverheadVal +=
+        (overhead / 1e6) *
+        Math.max(0, Number(rate.inputPer1M || 0) - Number(rate.cacheReadPer1M || 0));
+    }
+  }
+
+  return {
+    tokensSaved,
+    promptTokensTotal,
+    savedShare: promptTokensTotal > 0 ? round4(tokensSaved / promptTokensTotal) : 0,
+    estimatorEnabled: estEnabled,
+    currencySymbol,
+    estimatedValueSaved: estEnabled ? round4(savedVal) : null,
+    estimatedTotalApiEquiv: estEnabled ? round4(totalVal) : null,
+    estimatedResetOverheadValue: estEnabled ? round4(resetOverheadVal) : null,
+    matchedCacheTokens,
+    unmatchedCacheTokens,
+    unmatchedModels: Array.from(unmatchedModels).sort(),
+    isOfflineEstimate: true,
+  };
+}
+
+function buildCacheDiagnostics(resetEvents, apiEstimator) {
+  const estEnabled = Boolean(apiEstimator?.enabled);
+  const rates = Array.isArray(apiEstimator?.rates) ? apiEstimator.rates : [];
+  const events = Array.isArray(resetEvents) ? resetEvents : [];
+  const totalResets = events.length;
+
+  let totalOverheadTokens = 0;
+  let gapSum = 0;
+  let gapCount = 0;
+  let maxIdleGapSec = null;
+  const byReasonMap = new Map();
+
+  for (const ev of events) {
+    const overhead = Number(ev.overheadTokens || 0);
+    totalOverheadTokens += overhead;
+    if (typeof ev.idleGapSec === 'number' && Number.isFinite(ev.idleGapSec)) {
+      gapSum += ev.idleGapSec;
+      gapCount += 1;
+      if (maxIdleGapSec === null || ev.idleGapSec > maxIdleGapSec) {
+        maxIdleGapSec = ev.idleGapSec;
+      }
+    }
+
+    const rKey = ev.reason || 'ttl_or_prefix_change';
+    let b = byReasonMap.get(rKey);
+    if (!b) {
+      b = {
+        reason: rKey,
+        count: 0,
+        overheadTokens: 0,
+        gapSum: 0,
+        gapCount: 0,
+        maxIdleGapSec: null,
+        estimatedOverheadValue: 0,
+      };
+      byReasonMap.set(rKey, b);
+    }
+    b.count += 1;
+    b.overheadTokens += overhead;
+    if (typeof ev.idleGapSec === 'number' && Number.isFinite(ev.idleGapSec)) {
+      b.gapSum += ev.idleGapSec;
+      b.gapCount += 1;
+      if (b.maxIdleGapSec === null || ev.idleGapSec > b.maxIdleGapSec) {
+        b.maxIdleGapSec = ev.idleGapSec;
+      }
+    }
+    if (estEnabled && overhead > 0) {
+      const rate = matchModelRate(ev.model, rates);
+      if (rate) {
+        b.estimatedOverheadValue +=
+          (overhead / 1e6) *
+          Math.max(0, Number(rate.inputPer1M || 0) - Number(rate.cacheReadPer1M || 0));
+      }
+    }
+  }
+
+  const byReason = Array.from(byReasonMap.values())
+    .map((b) => ({
+      reason: b.reason,
+      count: b.count,
+      share: totalResets > 0 ? round4(b.count / totalResets) : 0,
+      overheadTokens: b.overheadTokens,
+      avgOverheadTokens: b.count > 0 ? Math.round(b.overheadTokens / b.count) : 0,
+      avgIdleGapSec: b.gapCount > 0 ? Math.round(b.gapSum / b.gapCount) : null,
+      maxIdleGapSec: b.maxIdleGapSec,
+      estimatedOverheadValue: estEnabled ? round4(b.estimatedOverheadValue) : null,
+    }))
+    .sort((a, b) => {
+      if (b.count !== a.count) return b.count - a.count;
+      return b.overheadTokens - a.overheadTokens;
+    });
+
+  const recentResets = [...events]
+    .sort((a, b) => (b.createdAtMs || 0) - (a.createdAtMs || 0))
+    .slice(0, 20)
+    .map(({ createdAtMs, ...rest }) => {
+      let estimatedOverheadValue = null;
+      if (estEnabled && rest.overheadTokens > 0) {
+        const rate = matchModelRate(rest.model, rates);
+        if (rate) {
+          estimatedOverheadValue = round4(
+            (rest.overheadTokens / 1e6) *
+              Math.max(0, Number(rate.inputPer1M || 0) - Number(rate.cacheReadPer1M || 0)),
+          );
+        }
+      }
+      return {
+        ...rest,
+        estimatedOverheadValue,
+      };
+    });
+
+  return {
+    totalResets,
+    totalOverheadTokens,
+    avgOverheadTokens: totalResets > 0 ? Math.round(totalOverheadTokens / totalResets) : 0,
+    avgIdleGapSec: gapCount > 0 ? Math.round(gapSum / gapCount) : null,
+    maxIdleGapSec,
+    byReason,
+    recentResets,
+  };
+}
+
+function ensureTierBucket(map, tierKey) {
+  let b = map.get(tierKey);
+  if (!b) {
+    b = {
+      tier: tierKey,
+      requests: 0,
+      uncachedInputTokens: 0,
+      cacheReadTokens: 0,
+      warmUncachedInputTokens: 0,
+      warmCacheReadTokens: 0,
+      outputTokens: 0,
+      cacheResets: 0,
+      _speedSamples: [],
+      _models: new Map(),
+    };
+    map.set(tierKey, b);
+  }
+  return b;
+}
+
+function mergeTierMaps(dst, src) {
+  if (!src) return;
+  for (const [tierKey, sb] of src.entries()) {
+    const db = ensureTierBucket(dst, tierKey);
+    db.requests += sb.requests;
+    db.uncachedInputTokens += sb.uncachedInputTokens;
+    db.cacheReadTokens += sb.cacheReadTokens;
+    db.warmUncachedInputTokens += sb.warmUncachedInputTokens;
+    db.warmCacheReadTokens += sb.warmCacheReadTokens;
+    db.outputTokens += sb.outputTokens;
+    db.cacheResets += sb.cacheResets;
+    db._speedSamples.push(...sb._speedSamples);
+    for (const [mName, cnt] of sb._models.entries()) {
+      db._models.set(mName, (db._models.get(mName) || 0) + cnt);
+    }
+  }
+}
+
+function buildModelTiersPayload(
+  tierMap,
+  { planToExecSwitches = 0, execToPlanSwitches = 0, modelSwitches = 0, multiModelTurns = 0 } = {},
+) {
+  let totalReq = 0;
+  let totalOut = 0;
+  for (const b of tierMap.values()) {
+    totalReq += b.requests;
+    totalOut += b.outputTokens;
+  }
+
+  const order = ['plan', 'execution', 'standard'];
+  const tiers = [];
+  for (const key of order) {
+    const b = tierMap.get(key);
+    if (!b || b.requests <= 0) continue;
+    const promptTotal = b.uncachedInputTokens + b.cacheReadTokens;
+    const warmTotal = b.warmUncachedInputTokens + b.warmCacheReadTokens;
+    const speedStats = computeSpeedStats(b._speedSamples);
+    const models = Array.from(b._models.entries())
+      .sort((a, c) => c[1] - a[1])
+      .map(([name, count]) => ({ model: name, requests: count }));
+
+    tiers.push({
+      tier: b.tier,
+      requests: b.requests,
+      requestShare: totalReq > 0 ? round4(b.requests / totalReq) : 0,
+      uncachedInputTokens: b.uncachedInputTokens,
+      cacheReadTokens: b.cacheReadTokens,
+      totalPromptTokens: promptTotal,
+      outputTokens: b.outputTokens,
+      outputShare: totalOut > 0 ? round4(b.outputTokens / totalOut) : 0,
+      cacheHitRate: promptTotal > 0 ? round4(b.cacheReadTokens / promptTotal) : 0,
+      warmCacheHitRate: warmTotal > 0 ? round4(b.warmCacheReadTokens / warmTotal) : 0,
+      cacheResets: b.cacheResets,
+      models,
+      ...speedStats,
+    });
+  }
+
+  const hasPlan = tiers.some((t) => t.tier === 'plan');
+  const hasExecution = tiers.some((t) => t.tier === 'execution');
+  return {
+    hasPlanExecute: Boolean(hasPlan || hasExecution),
+    planToExecSwitches,
+    execToPlanSwitches,
+    modelSwitches,
+    multiModelTurns,
+    tiers,
+  };
+}
+
 function computeContextBurn(
   timeline,
   currentContextTokens,
@@ -643,7 +922,7 @@ function analyzeConversation(
   annotationsDirs,
   timingsBucket,
   subagentLinks,
-  { contextWarningPct = 70, contextDangerPct = 85 } = {},
+  { contextWarningPct = 70, contextDangerPct = 85, apiEstimator = null } = {},
 ) {
   const steps = parseTranscriptSteps(filePath);
   if (!steps.length) return null;
@@ -655,6 +934,64 @@ function analyzeConversation(
   const stopEvents = timingsBucket?.stop || [];
   const usedPreIndices = new Set();
 
+  // Pass A: map turns and models involved in Plan vs. Execution workflows.
+  let scanTurn = 0;
+  const turnMeta = new Map();
+  const planModels = new Set();
+  const execModels = new Set();
+  let expectExecNext = false;
+
+  const ensureTurnMeta = (tIdx) => {
+    let tm = turnMeta.get(tIdx);
+    if (!tm) {
+      tm = { hasPlanTool: false, distinctModels: new Set(), hasPlanReview: false };
+      turnMeta.set(tIdx, tm);
+    }
+    return tm;
+  };
+
+  for (const s of steps) {
+    if (!s) continue;
+    if (s.type === 'USER_INPUT') {
+      scanTurn += 1;
+      expectExecNext = false;
+      ensureTurnMeta(scanTurn);
+      continue;
+    }
+    if (s.type === 'SYSTEM_MESSAGE') {
+      if (typeof s.content === 'string' && s.content.includes('[plan review]')) {
+        const tm = ensureTurnMeta(scanTurn);
+        tm.hasPlanTool = true;
+        tm.hasPlanReview = true;
+        expectExecNext = false;
+      }
+      continue;
+    }
+    if (s.type !== 'PLANNER_RESPONSE') continue;
+    const tm = ensureTurnMeta(scanTurn);
+    const m = s.model || 'unknown';
+    if (m !== 'unknown') tm.distinctModels.add(m);
+    const tcs = Array.isArray(s.tool_calls) ? s.tool_calls : [];
+    const hasExit = tcs.some((tc) => tc?.name === 'exit_plan_mode');
+    const hasEnter = tcs.some((tc) => tc?.name === 'enter_plan_mode');
+    if (hasExit) {
+      tm.hasPlanTool = true;
+      if (m !== 'unknown') planModels.add(m);
+      expectExecNext = true;
+    } else if (hasEnter) {
+      tm.hasPlanTool = true;
+      if (m !== 'unknown') execModels.add(m);
+      expectExecNext = false;
+    } else if (expectExecNext) {
+      if (m !== 'unknown') execModels.add(m);
+    }
+  }
+
+  let multiModelTurns = 0;
+  for (const tm of turnMeta.values()) {
+    if (tm.distinctModels.size > 1) multiModelTurns += 1;
+  }
+
   let userTurns = 0;
   let compactionRequests = 0;
   let toolCallsTotal = 0;
@@ -664,10 +1001,13 @@ function analyzeConversation(
   let warmUncachedInput = 0;
   let warmCacheRead = 0;
   let cacheResets = 0;
+  let cacheResetOverheadTotal = 0;
   let lastCacheResetAt = null;
   let lastCacheResetAtMs = null;
   let lastCacheResetReason = null;
   let lastCacheResetReqIndex = null;
+  let lastCacheResetOverheadTokens = null;
+  let lastCacheResetIdleGapSec = null;
   let peakContextTokens = 0;
   let peakContextWindow = 1_000_000;
   let peakContextPct = 0;
@@ -675,13 +1015,21 @@ function analyzeConversation(
   let currentContextWindow = 1_000_000;
   let currentContextPct = 0;
   let lastTimestampMs = mtimeMs;
+  let prevReqTsMs = NaN;
   let hadCompactionSincePrev = false;
   let prevReq = null;
   let llmWallSec = 0;
   let toolWallSec = 0;
   let subagentWaitFallbackSec = 0;
+  let turnPhase = 'standard';
+  let planToExecSwitches = 0;
+  let execToPlanSwitches = 0;
+  let modelSwitches = 0;
 
   const modelsSet = new Set();
+  const modelBuckets = new Map();
+  const tierAcc = new Map();
+  const resetEvents = [];
   const timeline = [];
   const speedSamples = [];
   const toolMap = new Map();
@@ -698,6 +1046,14 @@ function analyzeConversation(
 
     if (step?.type === 'USER_INPUT') {
       userTurns += 1;
+      turnPhase = turnMeta.get(userTurns)?.hasPlanTool ? 'plan' : 'standard';
+      continue;
+    }
+
+    if (step?.type === 'SYSTEM_MESSAGE') {
+      if (typeof step.content === 'string' && step.content.includes('[plan review]')) {
+        turnPhase = 'plan';
+      }
       continue;
     }
 
@@ -722,7 +1078,8 @@ function analyzeConversation(
     const cacheRead = Number(step.cache_read_tokens || 0);
     const contextTokens = uncachedInput + cacheRead;
     const outputTokens = Number(step.output_tokens || 0);
-    const toolCalls = Array.isArray(step.tool_calls) ? step.tool_calls.length : 0;
+    const plannerCalls = Array.isArray(step.tool_calls) ? step.tool_calls : [];
+    const toolCalls = plannerCalls.length;
     const contextPct = contextWindow > 0 ? round1((contextTokens / contextWindow) * 100) : 0;
     const cacheHitRate = contextTokens > 0 ? round4(cacheRead / contextTokens) : 0;
 
@@ -730,6 +1087,15 @@ function analyzeConversation(
     cacheReadTotal += cacheRead;
     outputTotal += outputTokens;
     toolCallsTotal += toolCalls;
+
+    let mb = modelBuckets.get(model);
+    if (!mb) {
+      mb = { model, uncachedInputTokens: 0, cacheReadTokens: 0, outputTokens: 0 };
+      modelBuckets.set(model, mb);
+    }
+    mb.uncachedInputTokens += uncachedInput;
+    mb.cacheReadTokens += cacheRead;
+    mb.outputTokens += outputTokens;
 
     const reqIndex = timeline.length;
     if (reqIndex > 0) {
@@ -746,15 +1112,45 @@ function analyzeConversation(
     currentContextWindow = contextWindow;
     currentContextPct = contextPct;
 
+    const idleGapSec =
+      prevReq && Number.isFinite(stepTs) && Number.isFinite(prevReqTsMs) && stepTs >= prevReqTsMs
+        ? Math.round((stepTs - prevReqTsMs) / 1000)
+        : null;
+
+    const calledExitPlan = plannerCalls.some((tc) => tc?.name === 'exit_plan_mode');
+    const calledEnterPlan = plannerCalls.some((tc) => tc?.name === 'enter_plan_mode');
+    let tier = 'standard';
+    if (calledExitPlan) {
+      tier = 'plan';
+    } else if (calledEnterPlan) {
+      tier = 'execution';
+    } else if (turnMeta.get(userTurns)?.hasPlanTool) {
+      tier = turnPhase === 'execution' ? 'execution' : 'plan';
+    } else if (planModels.size > 0 && planModels.has(model) && !execModels.has(model)) {
+      tier = 'plan';
+    }
+
     const flags = [];
     let cacheResetReason = null;
+    let cacheResetOverheadTokens = null;
 
     if (hadCompactionSincePrev) {
       flags.push('compaction');
     }
     if (prevReq && prevReq.model !== model) {
       flags.push('model_switch');
+      modelSwitches += 1;
     }
+    if (calledExitPlan) {
+      turnPhase = 'execution';
+      planToExecSwitches += 1;
+      flags.push('exit_plan');
+    } else if (calledEnterPlan) {
+      turnPhase = 'plan';
+      execToPlanSwitches += 1;
+      flags.push('enter_plan');
+    }
+
     if (
       prevReq &&
       prevReq.contextTokens > 5000 &&
@@ -764,13 +1160,38 @@ function analyzeConversation(
       flags.push('cache_reset');
       if (prevReq.model !== model) cacheResetReason = 'model_switch';
       else if (hadCompactionSincePrev) cacheResetReason = 'compaction';
+      else if (idleGapSec !== null && idleGapSec >= 900) cacheResetReason = 'idle_ttl_15m';
+      else if (idleGapSec !== null && idleGapSec >= 300) cacheResetReason = 'idle_ttl_5m';
+      else if (idleGapSec !== null) cacheResetReason = 'prefix_change';
       else cacheResetReason = 'ttl_or_prefix_change';
+
+      const expectedNewTokens = Math.max(0, contextTokens - prevReq.contextTokens);
+      cacheResetOverheadTokens = Math.max(0, uncachedInput - expectedNewTokens);
+      cacheResetOverheadTotal += cacheResetOverheadTokens;
 
       const resetTsMs = Number.isFinite(stepTs) ? stepTs : lastTimestampMs;
       lastCacheResetAt = step.created_at || new Date(resetTsMs).toISOString();
       lastCacheResetAtMs = resetTsMs;
       lastCacheResetReason = cacheResetReason;
       lastCacheResetReqIndex = reqIndex + 1;
+      lastCacheResetOverheadTokens = cacheResetOverheadTokens;
+      lastCacheResetIdleGapSec = idleGapSec;
+
+      resetEvents.push({
+        convId,
+        convTitle: null,
+        reqIndex: reqIndex + 1,
+        createdAt: lastCacheResetAt,
+        createdAtMs: resetTsMs,
+        reason: cacheResetReason,
+        idleGapSec,
+        prevModel: prevReq.model,
+        model,
+        uncachedInputTokens: uncachedInput,
+        cacheReadTokens: cacheRead,
+        prevCacheReadTokens: prevReq.cacheReadTokens,
+        overheadTokens: cacheResetOverheadTokens,
+      });
     }
 
     const nextStep = i + 1 < steps.length ? steps[i + 1] : null;
@@ -837,7 +1258,6 @@ function analyzeConversation(
     }
 
     // Profile emitted tool calls and pair them with subsequent GENERIC tool results.
-    const plannerCalls = Array.isArray(step.tool_calls) ? step.tool_calls : [];
     if (plannerCalls.length > 0) {
       const genericResults = [];
       for (let j = i + 1; j < steps.length; j++) {
@@ -924,12 +1344,26 @@ function analyzeConversation(
       }
     }
 
+    const tb = ensureTierBucket(tierAcc, tier);
+    tb.requests += 1;
+    tb.uncachedInputTokens += uncachedInput;
+    tb.cacheReadTokens += cacheRead;
+    if (reqIndex > 0) {
+      tb.warmUncachedInputTokens += uncachedInput;
+      tb.warmCacheReadTokens += cacheRead;
+    }
+    tb.outputTokens += outputTokens;
+    if (flags.includes('cache_reset')) tb.cacheResets += 1;
+    if (tokensPerSec !== null) tb._speedSamples.push(tokensPerSec);
+    tb._models.set(model, (tb._models.get(model) || 0) + 1);
+
     const reqRecord = {
       index: reqIndex + 1,
       turnIndex: userTurns,
       stepIndex: step.step_index ?? i,
       createdAt: step.created_at || null,
       model,
+      tier,
       uncachedInputTokens: uncachedInput,
       cacheReadTokens: cacheRead,
       contextTokens,
@@ -943,10 +1377,13 @@ function analyzeConversation(
       toolCalls,
       flags,
       cacheResetReason,
+      idleGapSec,
+      cacheResetOverheadTokens,
     };
 
     timeline.push(reqRecord);
     prevReq = reqRecord;
+    if (Number.isFinite(stepTs)) prevReqTsMs = stepTs;
     hadCompactionSincePrev = false;
   }
 
@@ -986,6 +1423,15 @@ function analyzeConversation(
   for (const st of slowTools) {
     st.convTitle = title;
   }
+  for (const ev of resetEvents) {
+    ev.convTitle = title;
+  }
+  const convCacheSavings = computeCacheSavingsFromByModel(
+    Array.from(modelBuckets.values()),
+    resetEvents,
+    apiEstimator,
+  );
+  const activeTier = timeline.length ? timeline[timeline.length - 1].tier : null;
 
   return {
     id: convId,
@@ -1022,10 +1468,15 @@ function analyzeConversation(
     warmUncachedInputTokens: warmUncachedInput,
     warmCacheReadTokens: warmCacheRead,
     cacheResets,
+    cacheResetOverheadTokens: cacheResetOverheadTotal,
     lastCacheResetAt,
     lastCacheResetReason,
     lastCacheResetReqIndex,
     requestsSinceLastCacheReset,
+    lastCacheResetOverheadTokens,
+    lastCacheResetIdleGapSec,
+    cacheSavings: convCacheSavings,
+    activeTier,
     currentContextTokens,
     currentContextWindow,
     currentContextPct,
@@ -1038,6 +1489,12 @@ function analyzeConversation(
     hookSpeedSampleCount: hookSpeedCount,
     transcriptSpeedSampleCount: transcriptSpeedCount,
     _lastCacheResetAtMs: lastCacheResetAtMs,
+    _resetEvents: resetEvents,
+    _tierMap: tierAcc,
+    _planToExecSwitches: planToExecSwitches,
+    _execToPlanSwitches: execToPlanSwitches,
+    _modelSwitches: modelSwitches,
+    _multiModelTurns: multiModelTurns,
     _llmWallSec: round1(llmWallSec),
     _toolWallSec: round1(toolWallSec),
     _subagentWaitFallbackSec: round1(subagentWaitFallbackSec),
@@ -1057,6 +1514,12 @@ function stripPrivate(c) {
     _childSubagents,
     _workspaceHints,
     _lastCacheResetAtMs,
+    _resetEvents,
+    _tierMap,
+    _planToExecSwitches,
+    _execToPlanSwitches,
+    _modelSwitches,
+    _multiModelTurns,
     _llmWallSec,
     _toolWallSec,
     _subagentWaitFallbackSec,
@@ -1087,6 +1550,7 @@ export function collectUsageData({
   maxConversations = 100,
   contextWarningPct = null,
   contextDangerPct = null,
+  apiEstimator = null,
 } = {}) {
   const resolvedDataDir = resolveDataDir(dataDir);
   const settings = loadSettings(resolvedDataDir);
@@ -1098,6 +1562,8 @@ export function collectUsageData({
     typeof contextDangerPct === 'number' && Number.isFinite(contextDangerPct)
       ? contextDangerPct
       : settings.contextDangerPct;
+  const resolvedEstimator =
+    apiEstimator && typeof apiEstimator === 'object' ? apiEstimator : settings.apiEstimator;
   const roots = getBrainAndAnnotationDirs();
   const annotationsDirs = roots.map((r) => r.annotationsDir);
   const { byConv: timingsByConv, timingHookActive } = loadTimingsMap(resolvedDataDir);
@@ -1155,7 +1621,7 @@ export function collectUsageData({
         annotationsDirs,
         timingsByConv.get(convId),
         subagentLinks,
-        { contextWarningPct: warnPct, contextDangerPct: dangerPct },
+        { contextWarningPct: warnPct, contextDangerPct: dangerPct, apiEstimator: resolvedEstimator },
       );
       if (!conv) continue;
       if (cutoffMs > 0 && conv.updatedAtMs < cutoffMs && conv.id !== conversationId) continue;
@@ -1444,10 +1910,18 @@ export function collectUsageData({
   const modelMap = new Map();
   const scopedToolMap = new Map();
   const scopedSlowTools = [];
+  const scopedResetEvents = [];
+  const scopedTierMap = new Map();
+  let planToExecSwitches = 0;
+  let execToPlanSwitches = 0;
+  let modelSwitches = 0;
+  let multiModelTurns = 0;
   let lastResetAt = null;
   let lastResetAtMs = -1;
   let lastResetReason = null;
   let lastResetRequestsSince = null;
+  let lastResetOverheadTokens = null;
+  let lastResetIdleGapSec = null;
   let mainLlmSec = 0;
   let mainToolSec = 0;
   let subagentWallSec = 0;
@@ -1488,7 +1962,18 @@ export function collectUsageData({
       lastResetAt = conv.lastCacheResetAt;
       lastResetReason = conv.lastCacheResetReason;
       lastResetRequestsSince = conv.requestsSinceLastCacheReset;
+      lastResetOverheadTokens = conv.lastCacheResetOverheadTokens;
+      lastResetIdleGapSec = conv.lastCacheResetIdleGapSec;
     }
+
+    if (Array.isArray(conv._resetEvents) && conv._resetEvents.length) {
+      scopedResetEvents.push(...conv._resetEvents);
+    }
+    mergeTierMaps(scopedTierMap, conv._tierMap);
+    planToExecSwitches += conv._planToExecSwitches || 0;
+    execToPlanSwitches += conv._execToPlanSwitches || 0;
+    modelSwitches += conv._modelSwitches || 0;
+    multiModelTurns += conv._multiModelTurns || 0;
 
     mergeToolMaps(scopedToolMap, conv._toolMap);
     if (Array.isArray(conv._slowTools) && conv._slowTools.length) {
@@ -1586,6 +2071,14 @@ export function collectUsageData({
     .map((m) => {
       const promptTotal = m.uncachedInputTokens + m.cacheReadTokens;
       const stats = computeSpeedStats(m._speedSamples);
+      const rate = matchModelRate(m.model, resolvedEstimator.rates);
+      const estimatedValueSaved =
+        resolvedEstimator.enabled && rate
+          ? round4(
+              (m.cacheReadTokens / 1e6) *
+                Math.max(0, Number(rate.inputPer1M || 0) - Number(rate.cacheReadPer1M || 0)),
+            )
+          : null;
       return {
         model: m.model,
         requests: m.requests,
@@ -1597,10 +2090,25 @@ export function collectUsageData({
         peakContextTokens: m.peakContextTokens,
         contextWindow: m.contextWindow,
         peakContextPct: m.contextWindow > 0 ? round1((m.peakContextTokens / m.contextWindow) * 100) : 0,
+        matchedRatePattern: rate ? rate.pattern : null,
+        estimatedValueSaved,
         ...stats,
       };
     })
     .sort((a, b) => b.requests - a.requests);
+
+  const cacheDiagnostics = buildCacheDiagnostics(scopedResetEvents, resolvedEstimator);
+  const modelTiers = buildModelTiersPayload(scopedTierMap, {
+    planToExecSwitches,
+    execToPlanSwitches,
+    modelSwitches,
+    multiModelTurns,
+  });
+  const summaryCacheSavings = computeCacheSavingsFromByModel(
+    byModel,
+    scopedResetEvents,
+    resolvedEstimator,
+  );
 
   const subByType = Array.from(subTypeMap.values())
     .map((st) => {
@@ -1694,6 +2202,13 @@ export function collectUsageData({
       ...stripPrivate(targetConv),
       childSubagents: targetConv._childSubagents.map(stripPrivate),
       tools: buildToolsPayload(selToolMap, selSlowList, selTimeSplit),
+      cacheDiagnostics: buildCacheDiagnostics(targetConv._resetEvents, resolvedEstimator),
+      modelTiers: buildModelTiersPayload(targetConv._tierMap, {
+        planToExecSwitches: targetConv._planToExecSwitches || 0,
+        execToPlanSwitches: targetConv._execToPlanSwitches || 0,
+        modelSwitches: targetConv._modelSwitches || 0,
+        multiModelTurns: targetConv._multiModelTurns || 0,
+      }),
       timelineTotal: fullTimeline.length,
       timelineTruncated: truncated,
       timeline,
@@ -1732,6 +2247,7 @@ export function collectUsageData({
         ? (activeCtx?.lastTurnDurationSec ?? null)
         : null,
     activeModel: liveModel,
+    activeTier: targetConv?._timeline?.[targetConv._timeline.length - 1]?.tier || null,
     conversationId: activeConversationId,
   };
 
@@ -1763,9 +2279,13 @@ export function collectUsageData({
       overallCacheHitRate: totalPromptTokens > 0 ? round4(cacheReadTokens / totalPromptTokens) : 0,
       warmCacheHitRate: warmTotal > 0 ? round4(warmCacheRead / warmTotal) : 0,
       cacheResets,
+      cacheResetOverheadTokens: cacheDiagnostics.totalOverheadTokens,
       lastCacheResetAt: lastResetAt,
       lastCacheResetReason: lastResetReason,
       requestsSinceLastCacheReset: lastResetRequestsSince,
+      lastCacheResetOverheadTokens: lastResetOverheadTokens,
+      lastCacheResetIdleGapSec: lastResetIdleGapSec,
+      cacheSavings: summaryCacheSavings,
       peakContextTokens,
       peakContextWindow,
       peakContextPct,
@@ -1812,6 +2332,8 @@ export function collectUsageData({
       runs: subagentRunsList,
     },
     tools,
+    cacheDiagnostics,
+    modelTiers,
     byModel,
     conversations,
     selectedConversation,
@@ -1831,6 +2353,11 @@ function fmtTok(n) {
 
 function fmtPct(ratio) {
   return `${(Number(ratio || 0) * 100).toFixed(1)}%`;
+}
+
+function fmtEstMoney(val, sym = '$') {
+  if (val === null || val === undefined || !Number.isFinite(val)) return null;
+  return val > 0 && val < 0.01 ? `${sym}${val.toFixed(4)}` : `${sym}${val.toFixed(2)}`;
 }
 
 export function formatMarkdownReport(data) {
@@ -1853,8 +2380,17 @@ export function formatMarkdownReport(data) {
   lines.push(
     `- **Token Speed**: ${s.avgTokensPerSec ?? 'N/A'} tok/s avg | ${s.medianTokensPerSec ?? 'N/A'} tok/s median | ${s.peakTokensPerSec ?? 'N/A'} tok/s peak (${s.hookSpeedSampleCount} hook, ${s.transcriptSpeedSampleCount} transcript samples)`,
   );
+  const sav = s.cacheSavings;
+  const estStr =
+    sav?.estimatorEnabled && sav.estimatedValueSaved !== null
+      ? ` (~${fmtEstMoney(sav.estimatedValueSaved, sav.currencySymbol)} offline API est.)`
+      : '';
+  const overheadStr =
+    data.cacheDiagnostics?.totalOverheadTokens > 0
+      ? `, ${fmtTok(data.cacheDiagnostics.totalOverheadTokens)} reset overhead`
+      : '';
   lines.push(
-    `- **Prompt Cache**: ${fmtPct(s.warmCacheHitRate)} warm hit rate (${fmtPct(s.overallCacheHitRate)} overall) — ${fmtTok(s.cacheReadTokens)} cached / ${fmtTok(s.uncachedInputTokens)} uncached input, ${fmtNum(s.cacheResets)} cache resets${s.lastCacheResetAt ? ` (last: ${s.lastCacheResetAt}${s.lastCacheResetReason ? ` · ${s.lastCacheResetReason}` : ''})` : ''}`,
+    `- **Prompt Cache**: ${fmtPct(s.warmCacheHitRate)} warm hit rate (${fmtPct(s.overallCacheHitRate)} overall) — ${fmtTok(s.cacheReadTokens)} saved by cache${estStr} / ${fmtTok(s.uncachedInputTokens)} fresh input, ${fmtNum(s.cacheResets)} cache resets${overheadStr}${s.lastCacheResetAt ? ` (last: ${s.lastCacheResetAt}${s.lastCacheResetReason ? ` · ${s.lastCacheResetReason}` : ''})` : ''}`,
   );
   lines.push(
     `- **Peak Context**: ${fmtTok(s.peakContextTokens)} / ${fmtTok(s.peakContextWindow)} (${s.peakContextPct}%) | **Total Output**: ${fmtTok(s.outputTokens)} tokens`,
@@ -1866,6 +2402,34 @@ export function formatMarkdownReport(data) {
     );
   }
   lines.push('');
+
+  if (data.cacheDiagnostics?.totalResets > 0 && data.cacheDiagnostics.byReason?.length) {
+    lines.push('## Cache Reset Diagnostics');
+    lines.push('');
+    lines.push('| Cause | Resets | Share | Uncached Overhead | Avg Overhead | Avg Gap |');
+    lines.push('| :--- | ---: | ---: | ---: | ---: | ---: |');
+    for (const r of data.cacheDiagnostics.byReason) {
+      const gapTxt = r.avgIdleGapSec !== null ? `${r.avgIdleGapSec}s` : '—';
+      lines.push(
+        `| \`${r.reason}\` | ${fmtNum(r.count)} | ${fmtPct(r.share)} | ${fmtTok(r.overheadTokens)} | ${fmtTok(r.avgOverheadTokens)} | ${gapTxt} |`,
+      );
+    }
+    lines.push('');
+  }
+
+  if (data.modelTiers?.hasPlanExecute || (data.modelTiers?.tiers?.length || 0) > 1) {
+    lines.push('## Model Tiers (Plan vs. Execution)');
+    lines.push('');
+    lines.push('| Tier | Req | Output (Share) | Warm Cache | Resets | Avg tok/s | Models |');
+    lines.push('| :--- | ---: | ---: | ---: | ---: | ---: | :--- |');
+    for (const t of data.modelTiers.tiers) {
+      const modelList = t.models.map((m) => `\`${m.model}\` (${m.requests})`).join(', ');
+      lines.push(
+        `| ${t.tier} | ${fmtNum(t.requests)} (${fmtPct(t.requestShare)}) | ${fmtTok(t.outputTokens)} (${fmtPct(t.outputShare)}) | ${fmtPct(t.warmCacheHitRate)} | ${fmtNum(t.cacheResets)} | ${t.avgTokensPerSec ?? '—'} | ${modelList} |`,
+      );
+    }
+    lines.push('');
+  }
 
   if (data.tools?.byTool?.length) {
     lines.push('## Top Tools');

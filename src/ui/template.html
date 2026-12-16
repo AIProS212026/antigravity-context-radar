@@ -154,6 +154,16 @@
         border-color: rgba(56, 189, 248, 0.35);
       }
 
+      .badge.plan {
+        color: #a78bfa;
+        border-color: rgba(167, 139, 250, 0.38);
+      }
+
+      .badge.exec {
+        color: #38bdf8;
+        border-color: rgba(56, 189, 248, 0.38);
+      }
+
       .controls {
         display: flex;
         flex-wrap: wrap;
@@ -220,7 +230,8 @@
 
       select,
       input[type='search'],
-      input[type='number'] {
+      input[type='number'],
+      input[type='text'] {
         font-family: inherit;
         font-size: 12px;
         padding: 5px 8px;
@@ -229,6 +240,21 @@
         background: var(--bg-secondary);
         color: var(--text-primary);
         max-width: 100%;
+      }
+
+      .rate-input {
+        padding: 3px 6px;
+        font-size: 11.5px;
+      }
+
+      .disclaimer-note {
+        font-size: 11px;
+        color: var(--text-secondary);
+        padding: 6px 9px;
+        border-radius: 6px;
+        border: 1px dashed var(--border-primary);
+        background: var(--bg-primary);
+        line-height: 1.4;
       }
 
       select {
@@ -488,7 +514,7 @@
   </head>
   <body>
     <div id="root" class="app">
-      <div class="empty">Initializing Context Radar (v1.1.0)...</div>
+      <div class="empty">Initializing Context Radar (v1.2.0)...</div>
     </div>
     <!-- __STANDALONE_BOOTSTRAP__ -->
     <script>

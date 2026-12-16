@@ -226,6 +226,9 @@ function Format-ResetReason([string]$reason) {
     switch ($reason) {
         "compaction" { return "compact" }
         "model_switch" { return "model" }
+        "idle_ttl_15m" { return "idle 15m+" }
+        "idle_ttl_5m" { return "idle 5m+" }
+        "prefix_change" { return "prefix" }
         "ttl_or_prefix_change" { return "TTL" }
         default { return $reason }
     }
@@ -478,8 +481,19 @@ $RefreshHud = {
                 $CardConv.Text = [string]$hud.activeTitle
             }
         }
+        $warnPct = 70.0
+        $dangerPct = 85.0
+        if ($null -ne $s -and $null -ne $s.contextWarningPct) { $warnPct = [double]$s.contextWarningPct }
+        if ($null -ne $s -and $null -ne $s.contextDangerPct) { $dangerPct = [double]$s.contextDangerPct }
+
         if ($null -ne $hud.activeModel -and [string]$hud.activeModel -ne "") {
-            $CardModel.Text = [string]$hud.activeModel
+            $tierPrefix = ""
+            if ([string]$hud.activeTier -eq "plan") {
+                $tierPrefix = "[PLAN] "
+            } elseif ([string]$hud.activeTier -eq "execution") {
+                $tierPrefix = "[EXEC] "
+            }
+            $CardModel.Text = ($tierPrefix + [string]$hud.activeModel)
             $CardModel.Visibility = [System.Windows.Visibility]::Visible
         } else {
             $CardModel.Visibility = [System.Windows.Visibility]::Collapsed
@@ -504,6 +518,30 @@ $RefreshHud = {
             $CardCtxSub.Text = ""
         }
 
+        $savedTok = 0.0
+        if ($null -ne $hud.cacheSavings -and $null -ne $hud.cacheSavings.tokensSaved) {
+            $savedTok = [double]$hud.cacheSavings.tokensSaved
+        } elseif ($null -ne $hud.cacheReadTokens) {
+            $savedTok = [double]$hud.cacheReadTokens
+        }
+        $tipParts = @("Saved by cache: " + (Format-Tok $savedTok) + " tok")
+        if ($null -ne $hud.cacheSavings -and $hud.cacheSavings.estimatorEnabled -eq $true -and $null -ne $hud.cacheSavings.estimatedValueSaved) {
+            $sym = "$"
+            if ($null -ne $hud.cacheSavings.currencySymbol -and [string]$hud.cacheSavings.currencySymbol -ne "") {
+                $sym = [string]$hud.cacheSavings.currencySymbol
+            }
+            $ev = [double]$hud.cacheSavings.estimatedValueSaved
+            if ($ev -gt 0 -and $ev -lt 0.01) {
+                $tipParts += ("Offline API est.: ~{0}{1:N4}" -f $sym, $ev)
+            } else {
+                $tipParts += ("Offline API est.: ~{0}{1:N2}" -f $sym, $ev)
+            }
+        }
+        if ($null -ne $hud.lastCacheResetOverheadTokens) {
+            $tipParts += ("Last reset overhead: +" + (Format-Tok ([double]$hud.lastCacheResetOverheadTokens)) + " tok")
+        }
+        $Tile3.ToolTip = ($tipParts -join " | ")
+
         if ($null -ne $hud.lastCacheResetAt -and [string]$hud.lastCacheResetAt -ne "") {
             $rel = Format-RelTime ([string]$hud.lastCacheResetAt)
             $rsn = Format-ResetReason ([string]$hud.lastCacheResetReason)
@@ -516,6 +554,8 @@ $RefreshHud = {
             } else {
                 $CardCacheSub.Text = "Reset recorded"
             }
+        } elseif ($savedTok -gt 0) {
+            $CardCacheSub.Text = ("Saved {0} tok" -f (Format-Tok $savedTok))
         } else {
             $CardCacheSub.Text = "No resets"
         }
@@ -525,10 +565,6 @@ $RefreshHud = {
 
         $themeName = "dark"
         if ($null -ne $s -and $null -ne $s.theme) { $themeName = [string]$s.theme }
-        $warnPct = 70.0
-        $dangerPct = 85.0
-        if ($null -ne $s -and $null -ne $s.contextWarningPct) { $warnPct = [double]$s.contextWarningPct }
-        if ($null -ne $s -and $null -ne $s.contextDangerPct) { $dangerPct = [double]$s.contextDangerPct }
         Apply-WidgetTheme $themeName $ctxPct $warnPct $dangerPct
 
         if ($isRunning) {

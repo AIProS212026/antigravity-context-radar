@@ -15,7 +15,8 @@
 - **Tracked locally from Antigravity logs & hooks:**
   - **Context Window Fill & Burn Runway:** Current and peak prompt context (`input_tokens + cache_read_tokens`) vs. estimated model window (`1M` for Gemini models, `200k` for Claude / GPT / `o1`–`o4`), plus active burn rate (`+/turn`) and estimated turns before Warning/Danger thresholds.
   - **Token Speed (`tok/s`):** Exact generation throughput from `PreInvocation` + `Stop` hooks (`timings.jsonl`), plus turn-local transcript fallback estimates (`avg`, `median`, `peak`).
-  - **Prompt Cache Efficiency & Reset Age:** **Warm Cache Hit Rate** (excluding turn `#1` cold start), **Overall Hit Rate**, automatic **Cache Reset** detection (`model_switch`, `compaction`, `ttl_or_prefix_change`), and live relative **Last Reset** age on both the dashboard and Floating HUD.
+  - **Prompt Cache Efficiency & Reset Diagnostics:** **Warm Cache Hit Rate** (excluding turn `#1` cold start), **Overall Hit Rate**, **Tokens Saved by Cache** (with an optional offline configurable API-rate estimator), automatic **Cache Reset** root-cause & idle-gap diagnostics (`model_switch`, `compaction`, `idle_ttl_5m`, `idle_ttl_15m`, `prefix_change`), uncached re-prefill overhead tracking, and live relative **Last Reset** age on both the dashboard and Floating HUD.
+  - **Plan vs. Execution Model Tiers:** Compares planning vs. execution phases (`enter_plan_mode` / `exit_plan_mode` & multi-model turns) across output share, warm cache hit rate, cache resets, and `tok/s`.
   - **Tool Call Profiler & Turn Time Split:** Per-tool call counts, error rates, slowest/errored calls, and a wall-clock **Turn Time Split** bar across LLM generation, tool execution, and subagents.
   - **Live Turn State, Requests & Subagents:** Real-time `Running`/`Idle` indicator with active model & turn timer, model calls (`PLANNER_RESPONSE`), compactions (`CHECKPOINT`), user turns, tool calls, and nested `invoke_subagent` rollups.
   - **Active Project Auto-Follow:** Automatically detects and follows the active workspace project and conversation across `~/.gemini/config/projects/*.json`, hook context, and `annotations/*.pbtxt` (`last_user_view_time`).
@@ -25,7 +26,7 @@
 ## Features
 
 - **3 Interfaces — Always in Sync:**
-  1. **Side-Pane & Left Sidebar (`open_context_radar`):** Interactive MCP App dashboard with **Overview**, **Subagents**, **Conversations**, **Timeline**, and **Settings** tabs, SVG context/cache & speed charts, and Project/Conversation scope controls.
+  1. **Side-Pane & Left Sidebar (`open_context_radar`):** Interactive MCP App dashboard with **Overview**, **Cache**, **Tools**, **Subagents**, **Conversations**, **Timeline**, and **Settings** tabs, SVG context/cache & speed charts, Plan vs. Execution tier comparison, and Project/Conversation scope controls.
   2. **Frameless Windows Floating HUD (`open_floating_radar` / `close_floating_radar`):** Borderless, transparent, draggable, single-instance WPF overlay (`Pill` or `Card` view, `35%–100%` opacity, HUD-only Always on Top, `Active Conv` / `Active Project` / `Global` scope), plus a standalone browser Full Window fallback (`mode: "window"`).
   3. **Chat Report & CLI (`get_telemetry_report` / `skills/context-radar/scripts/radar_report.mjs`):** Query Markdown or JSON summaries without opening a UI.
 - **Themes & Task Sound Effects (`${PLUGIN_DATA}/settings.json`):**

@@ -34,15 +34,15 @@ This file tracks shipped capabilities (`v1.0.0`) and planned local telemetry fea
 
 ---
 
-## v1.2.0 — Cache & Model Tier Intelligence
+## v1.2.0 — Cache & Model Tier Intelligence (Shipped)
 
-- [ ] **Cache Savings & Optional API-Equivalent Estimator**
+- [x] **Cache Savings & Optional API-Equivalent Estimator**
   - Track cumulative prompt tokens served from cache (`cache_read_tokens`) as **Tokens Saved by Cache**
   - Add optional editable per-model token rate table in Settings to show estimated API-equivalent value saved (explicitly labeled as an offline API-rate estimate, not account billing)
-- [ ] **Cache Reset Root-Cause & Idle-Gap Diagnostics**
+- [x] **Cache Reset Root-Cause & Idle-Gap Diagnostics**
   - Measure inter-request idle gaps (e.g., `>5m` / `>15m` idle before TTL expiry) vs. `model_switch` vs. `compaction`
   - Show uncached token overhead caused by each cache reset
-- [ ] **Plan vs. Execution Model Tier Breakdown**
+- [x] **Plan vs. Execution Model Tier Breakdown**
   - Track planning vs. execution model switches (`enter_plan_mode` / `exit_plan_mode` & multi-model turns) and compare `tok/s`, warm cache hit rate, and output share by tier
 
 ---

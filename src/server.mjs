@@ -35,7 +35,7 @@ function readAppHtml() {
 }
 
 const server = new Server(
-  { name: 'context-radar', version: '1.1.0' },
+  { name: 'context-radar', version: '1.2.0' },
   { capabilities: { tools: {}, resources: {} } },
 );
 

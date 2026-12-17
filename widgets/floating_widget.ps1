@@ -63,6 +63,7 @@ public class CrHudWin32 {
       <StackPanel x:Name="PillView" Orientation="Horizontal" VerticalAlignment="Center" Visibility="Visible">
         <Ellipse x:Name="PillDot" Width="8" Height="8" Fill="#10B981" Margin="0,0,7,0" VerticalAlignment="Center"/>
         <TextBlock x:Name="PillState" Text="" FontFamily="Segoe UI" FontSize="10.5" FontWeight="Bold" Foreground="#10B981" VerticalAlignment="Center" Margin="0,0,7,0" Visibility="Collapsed"/>
+        <TextBlock x:Name="PillGuard" Text="" FontFamily="Segoe UI" FontSize="10.5" FontWeight="Bold" Foreground="#F59E0B" VerticalAlignment="Center" Margin="0,0,7,0" Visibility="Collapsed"/>
         <TextBlock x:Name="PillProj" Text="" MaxWidth="115" TextTrimming="CharacterEllipsis" FontFamily="Segoe UI" FontSize="11.5" FontWeight="SemiBold" Foreground="#94A3B8" VerticalAlignment="Center" Margin="0,0,8,0" Visibility="Collapsed"/>
         <TextBlock x:Name="PillSpeed" Text="-- tok/s" FontFamily="Segoe UI" FontSize="12" FontWeight="SemiBold" Foreground="#F8FAFC" VerticalAlignment="Center" Margin="0,0,10,0"/>
         <TextBlock x:Name="PillCtx" Text="Ctx --%" FontFamily="Segoe UI" FontSize="12" FontWeight="SemiBold" Foreground="#38BDF8" VerticalAlignment="Center" Margin="0,0,10,0"/>
@@ -84,18 +85,22 @@ public class CrHudWin32 {
             <ColumnDefinition Width="Auto"/>
             <ColumnDefinition Width="Auto"/>
             <ColumnDefinition Width="Auto"/>
+            <ColumnDefinition Width="Auto"/>
           </Grid.ColumnDefinitions>
           <Ellipse x:Name="CardDot" Grid.Column="0" Width="8" Height="8" Fill="#10B981" VerticalAlignment="Center" Margin="0,0,6,0"/>
           <TextBlock x:Name="CardTitle" Grid.Column="1" Text="Context Radar" FontFamily="Segoe UI" FontSize="12.5" FontWeight="Bold" Foreground="#F8FAFC" VerticalAlignment="Center"/>
-          <Border x:Name="CardStateBadge" Grid.Column="2" CornerRadius="8" Background="#132A26" Padding="6,1" Margin="0,0,4,0" VerticalAlignment="Center">
+          <Border x:Name="CardGuardBadge" Grid.Column="2" CornerRadius="8" Background="#3B250B" Padding="5,1" Margin="0,0,4,0" VerticalAlignment="Center" Visibility="Collapsed">
+            <TextBlock x:Name="CardGuardText" Text="! 0" FontFamily="Segoe UI" FontSize="9.5" FontWeight="Bold" Foreground="#F59E0B"/>
+          </Border>
+          <Border x:Name="CardStateBadge" Grid.Column="3" CornerRadius="8" Background="#132A26" Padding="6,1" Margin="0,0,4,0" VerticalAlignment="Center">
             <TextBlock x:Name="CardStateText" Text="IDLE" FontFamily="Segoe UI" FontSize="9.5" FontWeight="Bold" Foreground="#94A3B8"/>
           </Border>
-          <Border x:Name="CardScopeBadge" Grid.Column="3" CornerRadius="8" Background="#273449" Padding="6,1" Margin="0,0,5,0" VerticalAlignment="Center">
+          <Border x:Name="CardScopeBadge" Grid.Column="4" CornerRadius="8" Background="#273449" Padding="6,1" Margin="0,0,5,0" VerticalAlignment="Center">
             <TextBlock x:Name="CardScopeText" Text="Conv" FontFamily="Segoe UI" FontSize="10" FontWeight="SemiBold" Foreground="#94A3B8"/>
           </Border>
-          <Button x:Name="BtnCollapse" Grid.Column="4" Content="-" ToolTip="Collapse to Pill" Width="22" Height="20" FontSize="12" FontWeight="Bold"
+          <Button x:Name="BtnCollapse" Grid.Column="5" Content="-" ToolTip="Collapse to Pill" Width="22" Height="20" FontSize="12" FontWeight="Bold"
                   Background="#273449" Foreground="#F8FAFC" BorderThickness="0" Cursor="Hand" Margin="0,0,3,0"/>
-          <Button x:Name="BtnCloseCard" Grid.Column="5" Content="x" ToolTip="Close Floating HUD" Width="22" Height="20" FontSize="11" FontWeight="Bold"
+          <Button x:Name="BtnCloseCard" Grid.Column="6" Content="x" ToolTip="Close Floating HUD" Width="22" Height="20" FontSize="11" FontWeight="Bold"
                   Background="#273449" Foreground="#94A3B8" BorderThickness="0" Cursor="Hand"/>
         </Grid>
 
@@ -159,6 +164,7 @@ $PillView = $window.FindName("PillView")
 $CardView = $window.FindName("CardView")
 $PillDot = $window.FindName("PillDot")
 $PillState = $window.FindName("PillState")
+$PillGuard = $window.FindName("PillGuard")
 $PillProj = $window.FindName("PillProj")
 $PillSpeed = $window.FindName("PillSpeed")
 $PillCtx = $window.FindName("PillCtx")
@@ -169,6 +175,8 @@ $BtnClosePill = $window.FindName("BtnClosePill")
 
 $CardDot = $window.FindName("CardDot")
 $CardTitle = $window.FindName("CardTitle")
+$CardGuardBadge = $window.FindName("CardGuardBadge")
+$CardGuardText = $window.FindName("CardGuardText")
 $CardStateBadge = $window.FindName("CardStateBadge")
 $CardStateText = $window.FindName("CardStateText")
 $CardScopeBadge = $window.FindName("CardScopeBadge")
@@ -445,6 +453,25 @@ $RefreshHud = {
             } else {
                 $CardStateBadge.Background = New-Brush "#273449"
             }
+        }
+
+        $gCount = 0
+        if ($null -ne $hud.guardrailCount) { $gCount = [int]$hud.guardrailCount }
+        $gTip = ""
+        if ($gCount -gt 0 -and $null -ne $hud.guardrailAlerts) {
+            $msgs = @($hud.guardrailAlerts | ForEach-Object { [string]$_.message })
+            $gTip = ($msgs -join "`n")
+        }
+        if ($gCount -gt 0) {
+            $PillGuard.Text = ("!{0}" -f $gCount)
+            $PillGuard.ToolTip = $gTip
+            $PillGuard.Visibility = [System.Windows.Visibility]::Visible
+            $CardGuardText.Text = ("! {0}" -f $gCount)
+            $CardGuardBadge.ToolTip = $gTip
+            $CardGuardBadge.Visibility = [System.Windows.Visibility]::Visible
+        } else {
+            $PillGuard.Visibility = [System.Windows.Visibility]::Collapsed
+            $CardGuardBadge.Visibility = [System.Windows.Visibility]::Collapsed
         }
 
         $projName = ""

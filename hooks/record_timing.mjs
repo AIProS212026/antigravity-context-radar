@@ -256,6 +256,12 @@ var DEFAULT_SETTINGS = {
   floatingMode: "pill",
   floatingOpacity: 0.94,
   floatingScope: "conversation",
+  guardrails: {
+    enabled: true,
+    minTokensPerSec: 25,
+    maxCacheResetsPerConv: 5,
+    maxRequestsPerConv: 100
+  },
   apiEstimator: {
     enabled: false,
     currencySymbol: "$",
@@ -268,7 +274,8 @@ var DEFAULT_SETTINGS = {
     onError: true,
     onContextThreshold: true,
     onCacheReset: true,
-    onSubagentComplete: true
+    onSubagentComplete: true,
+    onGuardrailAlert: true
   }
 };
 var VALID_THEMES = /* @__PURE__ */ new Set(["auto", "light", "dark"]);
@@ -315,6 +322,7 @@ function normalizeApiRates(rawRates) {
 function normalizeSettings(raw = {}) {
   const src = raw && typeof raw === "object" ? raw : {};
   const rawSounds = src.sounds && typeof src.sounds === "object" ? src.sounds : {};
+  const rawGuard = src.guardrails && typeof src.guardrails === "object" ? src.guardrails : {};
   const rawEst = src.apiEstimator && typeof src.apiEstimator === "object" ? src.apiEstimator : {};
   const theme = VALID_THEMES.has(src.theme) ? src.theme : DEFAULT_SETTINGS.theme;
   const projectScope = VALID_PROJECT_SCOPES.has(src.projectScope) ? src.projectScope : DEFAULT_SETTINGS.projectScope;
@@ -349,6 +357,23 @@ function normalizeSettings(raw = {}) {
     floatingMode,
     floatingOpacity,
     floatingScope,
+    guardrails: {
+      enabled: typeof rawGuard.enabled === "boolean" ? rawGuard.enabled : DEFAULT_SETTINGS.guardrails.enabled,
+      minTokensPerSec: Math.round(
+        clamp(rawGuard.minTokensPerSec, 0, 500, DEFAULT_SETTINGS.guardrails.minTokensPerSec)
+      ),
+      maxCacheResetsPerConv: Math.round(
+        clamp(
+          rawGuard.maxCacheResetsPerConv,
+          0,
+          200,
+          DEFAULT_SETTINGS.guardrails.maxCacheResetsPerConv
+        )
+      ),
+      maxRequestsPerConv: Math.round(
+        clamp(rawGuard.maxRequestsPerConv, 0, 5e3, DEFAULT_SETTINGS.guardrails.maxRequestsPerConv)
+      )
+    },
     apiEstimator: {
       enabled: typeof rawEst.enabled === "boolean" ? rawEst.enabled : DEFAULT_SETTINGS.apiEstimator.enabled,
       currencySymbol,
@@ -361,7 +386,8 @@ function normalizeSettings(raw = {}) {
       onError: typeof rawSounds.onError === "boolean" ? rawSounds.onError : DEFAULT_SETTINGS.sounds.onError,
       onContextThreshold: typeof rawSounds.onContextThreshold === "boolean" ? rawSounds.onContextThreshold : DEFAULT_SETTINGS.sounds.onContextThreshold,
       onCacheReset: typeof rawSounds.onCacheReset === "boolean" ? rawSounds.onCacheReset : DEFAULT_SETTINGS.sounds.onCacheReset,
-      onSubagentComplete: typeof rawSounds.onSubagentComplete === "boolean" ? rawSounds.onSubagentComplete : DEFAULT_SETTINGS.sounds.onSubagentComplete
+      onSubagentComplete: typeof rawSounds.onSubagentComplete === "boolean" ? rawSounds.onSubagentComplete : DEFAULT_SETTINGS.sounds.onSubagentComplete,
+      onGuardrailAlert: typeof rawSounds.onGuardrailAlert === "boolean" ? rawSounds.onGuardrailAlert : DEFAULT_SETTINGS.sounds.onGuardrailAlert
     }
   };
 }
@@ -388,7 +414,8 @@ var SOUND_KINDS = [
   "error_alert",
   "context_threshold",
   "cache_reset",
-  "subagent_complete"
+  "subagent_complete",
+  "guardrail_alert"
 ];
 var CUE_RECIPES = {
   turn_complete: [
@@ -411,6 +438,10 @@ var CUE_RECIPES = {
   subagent_complete: [
     { freq: 783.99, durMs: 75, gapMs: 22 },
     { freq: 987.77, durMs: 135, gapMs: 0 }
+  ],
+  guardrail_alert: [
+    { freq: 698.46, durMs: 85, gapMs: 45 },
+    { freq: 523.25, durMs: 130, gapMs: 0 }
   ]
 };
 function synthesizeWavBuffer(kind, volume = 0.6) {

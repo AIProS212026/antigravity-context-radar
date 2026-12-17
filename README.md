@@ -19,16 +19,31 @@
   - **Plan vs. Execution Model Tiers:** Compares planning vs. execution phases (`enter_plan_mode` / `exit_plan_mode` & multi-model turns) across output share, warm cache hit rate, cache resets, and `tok/s`.
   - **Tool Call Profiler & Turn Time Split:** Per-tool call counts, error rates, slowest/errored calls, and a wall-clock **Turn Time Split** bar across LLM generation, tool execution, and subagents.
   - **Live Turn State, Requests & Subagents:** Real-time `Running`/`Idle` indicator with active model & turn timer, model calls (`PLANNER_RESPONSE`), compactions (`CHECKPOINT`), user turns, tool calls, and nested `invoke_subagent` rollups.
+  - **Cross-Project Comparison & Daily Trends (`Projects` tab):** Compare workspace projects side by side (conversations, subagent share, warm cache %, resets, `avg tok/s`, output) alongside **7d / 30d** daily request and output token SVG trend charts.
+  - **Local Personal Guardrails:** Configurable soft thresholds for low `tok/s`, cache resets per conversation, and request budgets — with dashboard banners, Floating HUD `!N` badges, and optional audio alerts.
+  - **One-Click Report Export:** Export active project, selected conversation, or timeframe telemetry directly to **Markdown**, **JSON**, or **CSV** (`MD | JSON | CSV` header controls or `--csv` CLI flag).
   - **Active Project Auto-Follow:** Automatically detects and follows the active workspace project and conversation across `~/.gemini/config/projects/*.json`, hook context, and `annotations/*.pbtxt` (`last_user_view_time`).
 - **Not tracked (intentional):**
   - Antigravity **server-side subscription quotas**, rate-limit buckets, or billing reset timers are not exposed locally by Antigravity and are never fabricated.
 
+## Walkthrough & Screenshots
+
+<p align="center">
+  <img src="docs/screenshots/walkthrough.gif" alt="Antigravity Context Radar walkthrough" width="840" />
+</p>
+
+| Overview & Model Tiers | Projects & Daily Trends |
+| :---: | :---: |
+| ![Overview](docs/screenshots/overview.png) | ![Projects & Trends](docs/screenshots/projects-trends.png) |
+| **Cache Diagnostics & Savings** | **Tool Profiler & Time Split** |
+| ![Cache Diagnostics](docs/screenshots/cache-diagnostics.png) | ![Tools Profiler](docs/screenshots/tools-profiler.png) |
+
 ## Features
 
 - **3 Interfaces — Always in Sync:**
-  1. **Side-Pane & Left Sidebar (`open_context_radar`):** Interactive MCP App dashboard with **Overview**, **Cache**, **Tools**, **Subagents**, **Conversations**, **Timeline**, and **Settings** tabs, SVG context/cache & speed charts, Plan vs. Execution tier comparison, and Project/Conversation scope controls.
-  2. **Frameless Windows Floating HUD (`open_floating_radar` / `close_floating_radar`):** Borderless, transparent, draggable, single-instance WPF overlay (`Pill` or `Card` view, `35%–100%` opacity, HUD-only Always on Top, `Active Conv` / `Active Project` / `Global` scope), plus a standalone browser Full Window fallback (`mode: "window"`).
-  3. **Chat Report & CLI (`get_telemetry_report` / `skills/context-radar/scripts/radar_report.mjs`):** Query Markdown or JSON summaries without opening a UI.
+  1. **Side-Pane & Left Sidebar (`open_context_radar`):** Interactive MCP App dashboard with **Overview**, **Projects**, **Cache**, **Tools**, **Subagents**, **Conversations**, **Timeline**, and **Settings** tabs, SVG charts, Plan vs. Execution tier comparison, guardrails, one-click exports, and Project/Conversation scope controls.
+  2. **Frameless Floating HUD (`open_floating_radar` / `close_floating_radar`):** Borderless, transparent, draggable, single-instance overlay (`Pill` or `Card` view, `35%–100%` opacity, HUD-only Always on Top, `Active Conv` / `Active Project` / `Global` scope) — native WPF overlay on Windows (`widgets/floating_widget.ps1`) and Python Tkinter overlay on macOS/Linux (`widgets/floating_hud.py`), with a standalone browser Full Window fallback (`mode: "window"`).
+  3. **Chat Report & CLI (`get_telemetry_report` / `skills/context-radar/scripts/radar_report.mjs`):** Query Markdown, JSON, or CSV summaries without opening a UI.
 - **Themes & Task Sound Effects (`${PLUGIN_DATA}/settings.json`):**
   - **Auto (Host)**, **Light**, or **Dark** palette override across both the dashboard and Floating HUD.
   - Synthesized Web Audio cues + background OS WAV chimes (`Stop` hook) for **Turn Complete**, **Error / Budget Alert**, **Context Threshold Crossed**, **Cache Reset Detected**, and **Subagent Completed**.
@@ -65,16 +80,18 @@ agy-node ./skills/context-radar/scripts/radar_report.mjs --days 7
 agy-node ./skills/context-radar/scripts/radar_report.mjs --active-project --days 7
 agy-node ./skills/context-radar/scripts/radar_report.mjs --project "Skills" --all
 agy-node ./skills/context-radar/scripts/radar_report.mjs --conversation <id> --json
+agy-node ./skills/context-radar/scripts/radar_report.mjs --days 7 --csv
 ```
 
-## Development & Build
+## Development, Build & Test
 
 ```bash
 npm install
 npm run build
+npm test
 ```
 
-`npm run build` bundles zero-dependency artifacts into `dist/app.html`, `dist/server.cjs`, `hooks/record_timing.mjs`, and `skills/context-radar/scripts/radar_report.mjs`.
+`npm run build` bundles zero-dependency artifacts into `dist/app.html`, `dist/server.cjs`, `hooks/record_timing.mjs`, and `skills/context-radar/scripts/radar_report.mjs`, and `npm test` runs the automated unit + integration suite (`node --test`).
 
 ## Repository Structure
 
@@ -89,8 +106,16 @@ antigravity-context-radar/
 ├── CONTRIBUTING.md
 ├── LICENSE
 ├── assets/logo.svg
+├── docs/screenshots/
 ├── hooks/record_timing.mjs
-├── widgets/floating_widget.ps1
+├── widgets/
+│   ├── floating_widget.ps1
+│   └── floating_hud.py
+├── test/
+│   ├── settings.test.mjs
+│   ├── metrics.test.mjs
+│   └── integration.test.mjs
+├── .github/workflows/ci.yml
 ├── skills/context-radar/
 │   ├── SKILL.md
 │   └── scripts/radar_report.mjs

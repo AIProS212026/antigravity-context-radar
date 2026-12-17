@@ -19,6 +19,10 @@ for d in assets hooks skills dist widgets; do
   fi
 done
 
+if [ -f "${TARGET_DIR}/widgets/floating_hud.py" ]; then
+  chmod +x "${TARGET_DIR}/widgets/floating_hud.py"
+fi
+
 LEGACY_DATA_DIR="${HOME}/.gemini/antigravity/plugin_data/usage-monitor"
 NEW_DATA_DIR="${HOME}/.gemini/antigravity/plugin_data/context-radar"
 if [ -d "${LEGACY_DATA_DIR}" ]; then

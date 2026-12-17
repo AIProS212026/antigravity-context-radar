@@ -47,20 +47,20 @@ This file tracks shipped capabilities (`v1.0.0`) and planned local telemetry fea
 
 ---
 
-## v1.3.0 — Cross-Project Trends, Guardrails & Export
+## v1.3.0 — Cross-Project Trends, Guardrails & Export (Shipped)
 
-- [ ] **Projects Comparison Tab & Daily Activity Trends**
+- [x] **Projects Comparison Tab & Daily Activity Trends**
   - Side-by-side comparison table across all workspace projects (conversations, subagent share, warm cache %, avg `tok/s`, output tokens)
   - 7d / 30d daily request & output token SVG bar/sparkline charts
-- [ ] **Local Personal Guardrails**
+- [x] **Local Personal Guardrails**
   - Configurable soft alerts (badge + optional sound cue) when `tok/s` drops below a threshold, cache resets exceed `N` in one session, or a single conversation crosses a request budget
-- [ ] **One-Click Report Export**
+- [x] **One-Click Report Export**
   - Export active project, selected conversation, or timeframe telemetry directly to **Markdown**, **JSON**, or **CSV**
 
 ---
 
-## Platform & Publishing Polish
+## Platform & Publishing Polish (Shipped)
 
-- [ ] Automated unit & integration test suite via `node --test` + GitHub Actions CI workflow (Windows + Ubuntu runners)
-- [ ] macOS & Linux lightweight floating HUD option (Webview/Electron or borderless Tauri/Python/GTK helper)
-- [ ] Screenshots / GIF walkthrough in `docs/` for README and Antigravity Marketplace submission
+- [x] Automated unit & integration test suite via `node --test` + GitHub Actions CI workflow (Windows + Ubuntu runners)
+- [x] macOS & Linux lightweight floating HUD option (Webview/Electron or borderless Tauri/Python/GTK helper)
+- [x] Screenshots / GIF walkthrough in `docs/` for README and Antigravity Marketplace submission

@@ -286,9 +286,74 @@ export type ProjectSummary = {
   mainConversations: number;
   subagentRuns: number;
   requests: number;
+  mainRequests?: number;
+  subagentRequests?: number;
+  subagentRequestShare?: number;
   outputTokens: number;
+  uncachedInputTokens?: number;
+  cacheReadTokens?: number;
+  totalPromptTokens?: number;
+  cacheHitRate?: number;
+  warmCacheHitRate?: number;
+  cacheResets?: number;
+  cacheResetOverheadTokens?: number;
+  toolCalls?: number;
+  userTurns?: number;
+  peakContextTokens?: number;
+  peakContextPct?: number;
+  avgTokensPerSec?: number | null;
+  medianTokensPerSec?: number | null;
+  peakTokensPerSec?: number | null;
+  speedSampleCount?: number;
   lastActiveAt: string | null;
   isActive: boolean;
+};
+
+type DailyTrendBucket = {
+  date: string;
+  label: string;
+  requests: number;
+  mainRequests: number;
+  subagentRequests: number;
+  outputTokens: number;
+  cacheReadTokens: number;
+  uncachedInputTokens: number;
+  cacheResets: number;
+  conversations: number;
+};
+
+type DailyTrends = {
+  days7: DailyTrendBucket[];
+  days30: DailyTrendBucket[];
+  total7dRequests: number;
+  total7dOutputTokens: number;
+  total30dRequests: number;
+  total30dOutputTokens: number;
+};
+
+type GuardrailAlert = {
+  rule: 'low_speed' | 'cache_resets' | 'request_budget';
+  severity: 'warn' | 'danger';
+  convId: string | null;
+  convTitle: string;
+  metricValue: number;
+  threshold: number;
+  message: string;
+};
+
+type GuardrailSettings = {
+  enabled: boolean;
+  minTokensPerSec: number;
+  maxCacheResetsPerConv: number;
+  maxRequestsPerConv: number;
+};
+
+type GuardrailEvaluation = {
+  enabled: boolean;
+  config: GuardrailSettings;
+  alerts: GuardrailAlert[];
+  breachedCount: number;
+  breachingConversations: number;
 };
 
 export type UserSettings = {
@@ -306,6 +371,7 @@ export type UserSettings = {
   floatingMode: 'pill' | 'card';
   floatingOpacity: number;
   floatingScope: 'conversation' | 'project' | 'global';
+  guardrails: GuardrailSettings;
   apiEstimator: ApiEstimatorSettings;
   sounds: {
     enabled: boolean;
@@ -315,6 +381,7 @@ export type UserSettings = {
     onContextThreshold: boolean;
     onCacheReset: boolean;
     onSubagentComplete: boolean;
+    onGuardrailAlert: boolean;
   };
 };
 
@@ -403,6 +470,8 @@ type UsagePayload = {
   tools?: ToolsTelemetry;
   cacheDiagnostics?: CacheDiagnostics;
   modelTiers?: ModelTiersTelemetry;
+  dailyTrends?: DailyTrends;
+  guardrails?: GuardrailEvaluation;
   byModel: ModelBreakdown[];
   conversations: ConversationSummary[];
   selectedConversation:
@@ -411,6 +480,7 @@ type UsagePayload = {
         tools?: ToolsTelemetry;
         cacheDiagnostics?: CacheDiagnostics;
         modelTiers?: ModelTiersTelemetry;
+        guardrails?: GuardrailEvaluation;
         timelineTotal: number;
         timelineTruncated: boolean;
         timeline: RequestRecord[];
@@ -449,6 +519,12 @@ const DEFAULT_SETTINGS: UserSettings = {
   floatingMode: 'pill',
   floatingOpacity: 0.94,
   floatingScope: 'conversation',
+  guardrails: {
+    enabled: true,
+    minTokensPerSec: 25,
+    maxCacheResetsPerConv: 5,
+    maxRequestsPerConv: 100,
+  },
   apiEstimator: {
     enabled: false,
     currencySymbol: '$',
@@ -462,13 +538,14 @@ const DEFAULT_SETTINGS: UserSettings = {
     onContextThreshold: true,
     onCacheReset: true,
     onSubagentComplete: true,
+    onGuardrailAlert: true,
   },
 };
 
 const standaloneCfg: StandaloneConfig | null =
   ((window as unknown as { __CR_STANDALONE__?: StandaloneConfig }).__CR_STANDALONE__) || null;
 
-const app = standaloneCfg ? null : new App({ name: 'Context Radar', version: '1.2.0' }, {});
+const app = standaloneCfg ? null : new App({ name: 'Context Radar', version: '1.3.0' }, {});
 
 let data: UsagePayload | null = null;
 let settings: UserSettings = structuredClone(DEFAULT_SETTINGS);
@@ -478,7 +555,18 @@ let settingsInitialized = false;
 let hostContextCache: ReturnType<App['getHostContext']> | undefined;
 
 let scope: 'global' | 'conversation' = 'global';
-let activeTab: 'overview' | 'cache' | 'tools' | 'subagents' | 'conversations' | 'timeline' | 'settings' = 'overview';
+let activeTab:
+  | 'overview'
+  | 'projects'
+  | 'cache'
+  | 'tools'
+  | 'subagents'
+  | 'conversations'
+  | 'timeline'
+  | 'settings' = 'overview';
+let trendWindow: 7 | 30 = 7;
+let lastExportResult: { filename: string; filePath: string; content: string; format: string } | null =
+  null;
 let selectedDays = 7;
 let selectedConvId: string | null = null;
 let projectFilter: string = 'active';
@@ -503,6 +591,7 @@ let prevSnapshot: {
   cacheResets: number;
   subagentRuns: number;
   contextPct: number;
+  guardrailAlertKeys: string;
 } | null = null;
 
 if (!standaloneCfg) {
@@ -991,11 +1080,16 @@ async function apiSaveSettings(
   patch: Partial<UserSettings> & {
     sounds?: Partial<UserSettings['sounds']>;
     apiEstimator?: Partial<UserSettings['apiEstimator']>;
+    guardrails?: Partial<UserSettings['guardrails']>;
   },
 ) {
   settings = {
     ...settings,
     ...patch,
+    guardrails: {
+      ...settings.guardrails,
+      ...(patch.guardrails || {}),
+    },
     apiEstimator: {
       ...settings.apiEstimator,
       ...(patch.apiEstimator || {}),
@@ -1036,8 +1130,80 @@ async function apiSaveSettings(
     }
     applyUserTheme();
     render();
-    if (patch.apiEstimator) {
+    if (patch.apiEstimator || patch.guardrails) {
       void refreshData(selectedDays, userPinnedConv ? selectedConvId : null, { silent: true });
+    }
+  } catch (err) {
+    lastError = err instanceof Error ? err.message : String(err);
+    render();
+  }
+}
+
+async function apiExportReport(format: 'markdown' | 'json' | 'csv') {
+  try {
+    let out: {
+      ok?: boolean;
+      filename?: string;
+      filePath?: string;
+      format?: string;
+      mimeType?: string;
+      content?: string;
+    } | null = null;
+    if (standaloneCfg) {
+      const resp = await fetch('/api/export', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-cr-token': standaloneCfg.token,
+        },
+        body: JSON.stringify({
+          format,
+          scope,
+          days: selectedDays,
+          conversationId: userPinnedConv ? selectedConvId : null,
+          projectId: projectFilter,
+        }),
+      });
+      if (!resp.ok) throw new Error(`HTTP ${resp.status} exporting report`);
+      out = (await resp.json()) as typeof out;
+    } else if (app) {
+      const res = await app.callServerTool({
+        name: 'export_radar_report',
+        arguments: {
+          format,
+          scope,
+          days: selectedDays,
+          projectId: projectFilter,
+          ...(userPinnedConv && selectedConvId ? { conversationId: selectedConvId } : {}),
+        },
+      });
+      out = (res?.structuredContent as typeof out) || null;
+    }
+
+    if (out?.content && out?.filename) {
+      try {
+        const blob = new Blob([out.content], {
+          type: out.mimeType || 'text/plain;charset=utf-8',
+        });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = out.filename;
+        a.style.display = 'none';
+        document.body?.appendChild(a);
+        a.click();
+        a.remove();
+        window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      } catch {
+        // Sandboxed iframe may block client downloads; server export filePath is saved cleanly.
+      }
+      lastExportResult = {
+        filename: out.filename,
+        filePath: out.filePath || out.filename,
+        content: out.content,
+        format: out.format || format,
+      };
+      notifyNotice(`Exported ${out.filename}`);
     }
   } catch (err) {
     lastError = err instanceof Error ? err.message : String(err);
@@ -1160,6 +1326,10 @@ function handlePayloadUpdate(next: UsagePayload) {
   lastTrackedProjectId = nextProjKey;
 
   const nextCtxPct = next.selectedConversation?.currentContextPct ?? next.summary.peakContextPct;
+  const nextGuardKeys = (next.guardrails?.alerts || [])
+    .map((a) => `${a.rule}:${a.convId || 'scope'}`)
+    .sort()
+    .join(',');
 
   if (prevSnapshot && settings.sounds.enabled && settings.sounds.volume > 0) {
     if (
@@ -1180,6 +1350,12 @@ function handlePayloadUpdate(next: UsagePayload) {
       next.summary.subagentRuns > prevSnapshot.subagentRuns
     ) {
       void apiPlaySound('subagent_complete', settings.sounds.volume);
+    } else if (
+      settings.sounds.onGuardrailAlert &&
+      nextGuardKeys &&
+      nextGuardKeys !== prevSnapshot.guardrailAlertKeys
+    ) {
+      void apiPlaySound('guardrail_alert', settings.sounds.volume);
     }
   }
 
@@ -1187,6 +1363,7 @@ function handlePayloadUpdate(next: UsagePayload) {
     cacheResets: next.summary.cacheResets,
     subagentRuns: next.summary.subagentRuns,
     contextPct: nextCtxPct,
+    guardrailAlertKeys: nextGuardKeys,
   };
 
   data = next;
@@ -1328,6 +1505,184 @@ function renderSpeedChart(timeline: RequestRecord[]): string {
   </svg>`;
 }
 
+function renderDailyRequestsChart(buckets: DailyTrendBucket[]): string {
+  if (!buckets.length) return '<div class="empty">No daily request activity recorded.</div>';
+  const w = 440;
+  const h = 155;
+  const padL = 38;
+  const padR = 10;
+  const padT = 10;
+  const padB = 22;
+  const plotW = w - padL - padR;
+  const plotH = h - padT - padB;
+  const maxReq = Math.max(...buckets.map((b) => b.requests), 1);
+  const slotW = plotW / buckets.length;
+  const barW = Math.max(2, slotW - (buckets.length > 14 ? 2 : 5));
+
+  const bars = buckets
+    .map((b, i) => {
+      const x = padL + i * slotW + (slotW - barW) / 2;
+      const totalH = (b.requests / maxReq) * plotH;
+      const mainH = (b.mainRequests / maxReq) * plotH;
+      const subH = Math.max(0, totalH - mainH);
+      const yMain = padT + plotH - mainH;
+      const ySub = yMain - subH;
+      const tip = `${b.date}: ${b.requests} req (${b.mainRequests} main, ${b.subagentRequests} subagents) · ${b.conversations} conv`;
+      return `<g>
+        <title>${esc(tip)}</title>
+        <rect x="${x.toFixed(1)}" y="${yMain.toFixed(1)}" width="${barW.toFixed(1)}" height="${mainH.toFixed(1)}" fill="#38bdf8" rx="1"/>
+        ${subH > 0 ? `<rect x="${x.toFixed(1)}" y="${ySub.toFixed(1)}" width="${barW.toFixed(1)}" height="${subH.toFixed(1)}" fill="#10b981" rx="1"/>` : ''}
+      </g>`;
+    })
+    .join('');
+
+  return `<svg viewBox="0 0 ${w} ${h}" width="100%" height="${h}" role="img" aria-label="Daily request volume">
+    <line x1="${padL}" y1="${padT}" x2="${padL}" y2="${padT + plotH}" stroke="currentColor" stroke-opacity="0.2"/>
+    <line x1="${padL}" y1="${padT + plotH}" x2="${w - padR}" y2="${padT + plotH}" stroke="currentColor" stroke-opacity="0.2"/>
+    <text x="${padL - 4}" y="${padT + 8}" text-anchor="end" font-size="10" fill="currentColor" opacity="0.65">${fmtNum(maxReq)}</text>
+    <text x="${padL - 4}" y="${padT + plotH}" text-anchor="end" font-size="10" fill="currentColor" opacity="0.65">0</text>
+    <text x="${padL}" y="${h - 5}" font-size="10" fill="currentColor" opacity="0.65">${esc(buckets[0].label)}</text>
+    <text x="${w - padR}" y="${h - 5}" text-anchor="end" font-size="10" fill="currentColor" opacity="0.65">${esc(buckets[buckets.length - 1].label)}</text>
+    ${bars}
+  </svg>`;
+}
+
+function renderDailyOutputChart(buckets: DailyTrendBucket[]): string {
+  if (!buckets.length) return '<div class="empty">No daily output recorded.</div>';
+  const w = 440;
+  const h = 155;
+  const padL = 38;
+  const padR = 10;
+  const padT = 10;
+  const padB = 22;
+  const plotW = w - padL - padR;
+  const plotH = h - padT - padB;
+  const maxOut = Math.max(...buckets.map((b) => b.outputTokens), 1);
+  const slotW = plotW / buckets.length;
+  const barW = Math.max(2, slotW - (buckets.length > 14 ? 2 : 5));
+
+  const bars = buckets
+    .map((b, i) => {
+      const x = padL + i * slotW + (slotW - barW) / 2;
+      const barH = (b.outputTokens / maxOut) * plotH;
+      const y = padT + plotH - barH;
+      const tip = `${b.date}: ${fmtTok(b.outputTokens)} output · ${fmtTok(b.cacheReadTokens)} cached · ${b.cacheResets} resets`;
+      return `<g>
+        <title>${esc(tip)}</title>
+        <rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${barW.toFixed(1)}" height="${barH.toFixed(1)}" fill="#a78bfa" fill-opacity="0.55" rx="1"/>
+      </g>`;
+    })
+    .join('');
+
+  const pts = buckets
+    .map((b, i) => {
+      const cx = padL + i * slotW + slotW / 2;
+      const cy = padT + plotH - (b.outputTokens / maxOut) * plotH;
+      return `${cx.toFixed(1)},${cy.toFixed(1)}`;
+    })
+    .join(' ');
+
+  return `<svg viewBox="0 0 ${w} ${h}" width="100%" height="${h}" role="img" aria-label="Daily output tokens">
+    <line x1="${padL}" y1="${padT}" x2="${padL}" y2="${padT + plotH}" stroke="currentColor" stroke-opacity="0.2"/>
+    <line x1="${padL}" y1="${padT + plotH}" x2="${w - padR}" y2="${padT + plotH}" stroke="currentColor" stroke-opacity="0.2"/>
+    <text x="${padL - 4}" y="${padT + 8}" text-anchor="end" font-size="10" fill="currentColor" opacity="0.65">${esc(fmtTok(maxOut))}</text>
+    <text x="${padL - 4}" y="${padT + plotH}" text-anchor="end" font-size="10" fill="currentColor" opacity="0.65">0</text>
+    <text x="${padL}" y="${h - 5}" font-size="10" fill="currentColor" opacity="0.65">${esc(buckets[0].label)}</text>
+    <text x="${w - padR}" y="${h - 5}" text-anchor="end" font-size="10" fill="currentColor" opacity="0.65">${esc(buckets[buckets.length - 1].label)}</text>
+    ${bars}
+    ${buckets.length > 1 ? `<polyline fill="none" stroke="#a78bfa" stroke-width="2" points="${pts}"/>` : ''}
+  </svg>`;
+}
+
+function renderProjectsTab(projects: ProjectSummary[], trends: DailyTrends | undefined): string {
+  const buckets = trendWindow === 30 ? trends?.days30 || [] : trends?.days7 || [];
+  const totalReqs =
+    trendWindow === 30 ? (trends?.total30dRequests ?? 0) : (trends?.total7dRequests ?? 0);
+  const totalOut =
+    trendWindow === 30 ? (trends?.total30dOutputTokens ?? 0) : (trends?.total7dOutputTokens ?? 0);
+
+  return `
+    <div class="panel">
+      <div class="panel-title">
+        <span>Daily Activity Trends (${trendWindow}d &middot; ${fmtNum(totalReqs)} req &middot; ${fmtTok(totalOut)} out)</span>
+        <div class="pill-group" role="group" aria-label="Trend window">
+          <button type="button" data-trend-days="7" class="btn-sm ${trendWindow === 7 ? 'active' : ''}">7d</button>
+          <button type="button" data-trend-days="30" class="btn-sm ${trendWindow === 30 ? 'active' : ''}">30d</button>
+        </div>
+      </div>
+      <div class="chart-grid">
+        <div>
+          <div class="panel-title" style="font-size:11.5px;margin-bottom:4px">
+            <span>Requests per Day</span>
+            <div class="legend">
+              <span><span class="dot" style="background:#38bdf8"></span>Main</span>
+              <span><span class="dot" style="background:#10b981"></span>Subagents</span>
+            </div>
+          </div>
+          ${renderDailyRequestsChart(buckets)}
+        </div>
+        <div>
+          <div class="panel-title" style="font-size:11.5px;margin-bottom:4px">
+            <span>Output Tokens per Day</span>
+            <div class="legend">
+              <span><span class="dot" style="background:#a78bfa"></span>Output tok</span>
+            </div>
+          </div>
+          ${renderDailyOutputChart(buckets)}
+        </div>
+      </div>
+    </div>
+
+    <div class="panel">
+      <div class="panel-title">
+        <span>Projects Comparison (${projects.length})</span>
+        <span class="badge">Click any project to inspect</span>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Project</th>
+              <th class="num">Convs</th>
+              <th class="num">Subagent Share</th>
+              <th class="num">Requests</th>
+              <th class="num">Output</th>
+              <th class="num">Warm Cache</th>
+              <th class="num">Resets</th>
+              <th class="num">Avg tok/s</th>
+              <th>Last Active</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${
+              projects.length
+                ? projects
+                    .map(
+                      (p) => `<tr class="clickable ${p.id === data?.selectedProjectId ? 'selected-row' : ''}" data-select-project="${esc(p.id)}">
+                  <td>
+                    <div>${esc(p.name)} ${p.isActive ? '<span class="badge ok">Active</span>' : ''}</div>
+                    ${p.folderPath ? `<div class="mono" style="font-size:10.5px;color:var(--text-tertiary)">${esc(p.folderPath)}</div>` : ''}
+                  </td>
+                  <td class="num">${fmtNum(p.mainConversations)}</td>
+                  <td class="num">${fmtPct(p.subagentRequestShare ?? 0)}</td>
+                  <td class="num">${fmtNum(p.requests)}</td>
+                  <td class="num">${fmtTok(p.outputTokens)}</td>
+                  <td class="num">${fmtPct(p.warmCacheHitRate ?? 0)}</td>
+                  <td class="num">${fmtNum(p.cacheResets ?? 0)}</td>
+                  <td class="num">${p.avgTokensPerSec ?? '—'}</td>
+                  <td>${p.lastActiveAt ? esc(fmtRelativeAge(p.lastActiveAt)) : '—'}</td>
+                </tr>`,
+                    )
+                    .join('')
+                : '<tr><td colspan="9" class="empty">No workspace projects detected.</td></tr>'
+            }
+          </tbody>
+        </table>
+      </div>
+    </div>
+  `;
+}
+
 function renderSubagentCard(sel: UsagePayload['selectedConversation']): string {
   if (!data) return '';
   if (scope === 'conversation' && sel) {
@@ -1382,7 +1737,9 @@ function renderSettingsPage(): string {
     ['onContextThreshold', 'context_threshold', 'Context Threshold Crossed', 'Plays when context % crosses Warn or Danger level'],
     ['onCacheReset', 'cache_reset', 'Cache Reset Detected', 'Plays when prompt cache drops during live polling'],
     ['onSubagentComplete', 'subagent_complete', 'Subagent Completed', 'Plays when new subagent runs finish in the window'],
+    ['onGuardrailAlert', 'guardrail_alert', 'Guardrail Alert', 'Plays when tok/s, cache resets, or request count crosses your guardrail'],
   ];
+  const gr = settings.guardrails || DEFAULT_SETTINGS.guardrails;
 
   return `
     <div class="settings-page">
@@ -1516,6 +1873,26 @@ function renderSettingsPage(): string {
         </div>
 
         <div class="setting-group">
+          <div class="setting-group-title">Local Personal Guardrails</div>
+          <div class="setting-row">
+            <label><input type="checkbox" id="set-guard-enabled" ${gr.enabled ? 'checked' : ''}/> Enable Soft Guardrail Alerts</label>
+          </div>
+          <div class="setting-desc">Soft local telemetry nudges only (0 disables any individual rule).</div>
+          <div class="setting-row">
+            <span>Min Speed Floor (tok/s)</span>
+            <input type="number" id="set-guard-min-tps" min="0" max="500" value="${gr.minTokensPerSec}" style="width:74px;padding:3px 5px" />
+          </div>
+          <div class="setting-row">
+            <span>Max Cache Resets / Conv</span>
+            <input type="number" id="set-guard-max-resets" min="0" max="200" value="${gr.maxCacheResetsPerConv}" style="width:74px;padding:3px 5px" />
+          </div>
+          <div class="setting-row">
+            <span>Max Requests / Conv</span>
+            <input type="number" id="set-guard-max-reqs" min="0" max="5000" value="${gr.maxRequestsPerConv}" style="width:74px;padding:3px 5px" />
+          </div>
+        </div>
+
+        <div class="setting-group">
           <div class="setting-group-title">Task Sound Effects</div>
           <div class="setting-row">
             <label><input type="checkbox" id="set-sound-enabled" ${snd.enabled ? 'checked' : ''}/> Enable Sound Effects</label>
@@ -1538,6 +1915,8 @@ function renderSettingsPage(): string {
             )
             .join('')}
         </div>
+      </div>
+
       <div class="setting-group" style="margin-top:0">
         <div class="setting-group-title" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px">
           <span>API-Equivalent Savings Estimator (Optional &middot; Offline)</span>
@@ -1768,6 +2147,15 @@ function render() {
     : `Overall: ${fmtPct(cacheOverall)} · ${fmtTok(activeMetrics.cacheReadTokens)} cached / ${fmtTok(activeMetrics.uncachedInputTokens)} fresh`;
   const estColActive = Boolean(settings.apiEstimator?.enabled);
 
+  const activeGuardrails =
+    (scope === 'conversation' && sel?.guardrails ? sel.guardrails : data.guardrails) || undefined;
+  const guardrailAlerts = activeGuardrails?.alerts || [];
+  const hasDangerGuard = guardrailAlerts.some((a) => a.severity === 'danger');
+  const guardrailPillHtml =
+    guardrailAlerts.length > 0
+      ? `<button type="button" id="btn-guardrail-pill" class="badge ${hasDangerGuard ? 'danger' : 'warn'}" style="cursor:pointer" title="Local guardrail alerts — click to configure">! ${guardrailAlerts.length} Guardrail${guardrailAlerts.length > 1 ? 's' : ''}</button>`
+      : '';
+
   const themeLabel =
     settings.theme === 'auto' ? 'Auto' : settings.theme === 'light' ? 'Light' : 'Dark';
 
@@ -1778,6 +2166,7 @@ function render() {
         <span class="badge ${data.timingHookActive ? 'ok' : ''}">${data.timingHookActive ? 'Hooks Active' : 'Transcript Mode'}</span>
         ${liveBadgeHtml}
         ${activeModelHtml}
+        ${guardrailPillHtml}
         ${standaloneCfg ? '<span class="badge ok">Floating</span>' : ''}
         ${inFlight ? '<span class="badge">Refreshing...</span>' : ''}
         ${statusNotice ? `<span class="badge ok">${esc(statusNotice)}</span>` : ''}
@@ -1796,6 +2185,11 @@ function render() {
             )
             .join('')}
         </div>
+        <div class="pill-group" role="group" aria-label="Export report" title="Export telemetry report">
+          <button type="button" data-export-fmt="markdown" class="btn-sm">MD</button>
+          <button type="button" data-export-fmt="json" class="btn-sm">JSON</button>
+          <button type="button" data-export-fmt="csv" class="btn-sm">CSV</button>
+        </div>
         <button type="button" id="btn-refresh" class="btn-outline">Refresh</button>
         <button type="button" id="btn-auto" class="btn-outline ${autoRefresh ? 'active' : ''}">Auto ${settings.autoRefreshSeconds}s</button>
         <button type="button" id="btn-theme-cycle" class="btn-outline" title="Cycle theme (Auto / Light / Dark)">Theme: ${themeLabel}</button>
@@ -1811,6 +2205,30 @@ function render() {
     </div>
 
     ${lastError ? `<div class="badge danger">${esc(lastError)}</div>` : ''}
+
+    ${
+      lastExportResult
+        ? `<div class="export-notice">
+            <span>Exported <strong>${esc(lastExportResult.filename)}</strong> &rarr; <span class="mono">${esc(lastExportResult.filePath)}</span></span>
+            <div class="controls">
+              <button type="button" id="btn-copy-export" class="btn-outline btn-sm">Copy</button>
+              <button type="button" id="btn-dismiss-export" class="btn-outline btn-sm">Dismiss</button>
+            </div>
+          </div>`
+        : ''
+    }
+
+    ${
+      guardrailAlerts.length > 0
+        ? `<div class="guardrail-banner ${hasDangerGuard ? 'danger' : ''}">
+            <div>
+              <strong>Guardrail${guardrailAlerts.length > 1 ? 's' : ''}:</strong>
+              ${guardrailAlerts.map((a) => `<span class="badge ${a.severity === 'danger' ? 'danger' : 'warn'}">${esc(a.message)}</span>`).join(' ')}
+            </div>
+            <button type="button" id="btn-config-guardrails" class="btn-outline btn-sm">Thresholds</button>
+          </div>`
+        : ''
+    }
 
     <div class="scope-bar">
       <div class="pill-group" role="group" aria-label="Project Scope">
@@ -1902,6 +2320,7 @@ function render() {
 
     <div class="tabs">
       <button type="button" data-tab="overview" class="${activeTab === 'overview' ? 'active' : ''}">Overview</button>
+      <button type="button" data-tab="projects" class="${activeTab === 'projects' ? 'active' : ''}">Projects (${(data.projects || []).length})</button>
       <button type="button" data-tab="cache" class="${activeTab === 'cache' ? 'active' : ''}">Cache (${fmtNum(activeMetrics.cacheResets)})</button>
       <button type="button" data-tab="tools" class="${activeTab === 'tools' ? 'active' : ''}">Tools (${fmtNum(activeTools.summary.totalCalls)})</button>
       <button type="button" data-tab="subagents" class="${activeTab === 'subagents' ? 'active' : ''}">Subagents (${data.summary.subagentRuns ?? subRuns.length})</button>
@@ -1911,6 +2330,7 @@ function render() {
     </div>
 
     ${activeTab === 'settings' ? renderSettingsPage() : ''}
+    ${activeTab === 'projects' ? renderProjectsTab(data.projects || [], data.dailyTrends) : ''}
     ${activeTab === 'cache' ? renderCacheTab(activeSavings, activeDiagnostics) : ''}
 
     ${
@@ -2396,6 +2816,7 @@ function render() {
       const t = btn.dataset.tab;
       if (
         t === 'overview' ||
+        t === 'projects' ||
         t === 'cache' ||
         t === 'tools' ||
         t === 'subagents' ||
@@ -2407,6 +2828,81 @@ function render() {
         render();
       }
     });
+  });
+
+  root.querySelectorAll<HTMLButtonElement>('button[data-export-fmt]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const fmt = btn.dataset.exportFmt as 'markdown' | 'json' | 'csv';
+      if (fmt === 'markdown' || fmt === 'json' || fmt === 'csv') {
+        void apiExportReport(fmt);
+      }
+    });
+  });
+
+  document.getElementById('btn-copy-export')?.addEventListener('click', () => {
+    if (!lastExportResult?.content) return;
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      void navigator.clipboard.writeText(lastExportResult.content).then(() => {
+        notifyNotice('Copied report to clipboard');
+      });
+    } else {
+      notifyNotice('Clipboard unavailable — saved on disk');
+    }
+  });
+
+  document.getElementById('btn-dismiss-export')?.addEventListener('click', () => {
+    lastExportResult = null;
+    render();
+  });
+
+  document.getElementById('btn-guardrail-pill')?.addEventListener('click', () => {
+    activeTab = 'settings';
+    render();
+    document.getElementById('set-guard-enabled')?.focus();
+  });
+
+  document.getElementById('btn-config-guardrails')?.addEventListener('click', () => {
+    activeTab = 'settings';
+    render();
+    document.getElementById('set-guard-enabled')?.focus();
+  });
+
+  root.querySelectorAll<HTMLButtonElement>('button[data-trend-days]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const td = Number(btn.dataset.trendDays) === 30 ? 30 : 7;
+      trendWindow = td;
+      if (td === 30 && selectedDays > 0 && selectedDays < 30) {
+        selectedDays = 30;
+        void refreshData(30, userPinnedConv ? selectedConvId : null);
+      } else {
+        render();
+      }
+    });
+  });
+
+  root.querySelectorAll<HTMLTableRowElement>('tr[data-select-project]').forEach((row) => {
+    row.addEventListener('click', () => {
+      const pid = row.dataset.selectProject;
+      if (!pid) return;
+      activeTab = 'overview';
+      selectProjectFilter(pid);
+    });
+  });
+
+  document.getElementById('set-guard-enabled')?.addEventListener('change', (ev) => {
+    void apiSaveSettings({ guardrails: { enabled: (ev.target as HTMLInputElement).checked } });
+  });
+
+  document.getElementById('set-guard-min-tps')?.addEventListener('change', (ev) => {
+    void apiSaveSettings({ guardrails: { minTokensPerSec: Number((ev.target as HTMLInputElement).value) } });
+  });
+
+  document.getElementById('set-guard-max-resets')?.addEventListener('change', (ev) => {
+    void apiSaveSettings({ guardrails: { maxCacheResetsPerConv: Number((ev.target as HTMLInputElement).value) } });
+  });
+
+  document.getElementById('set-guard-max-reqs')?.addEventListener('change', (ev) => {
+    void apiSaveSettings({ guardrails: { maxRequestsPerConv: Number((ev.target as HTMLInputElement).value) } });
   });
 
   document.getElementById('btn-refresh')?.addEventListener('click', () => {

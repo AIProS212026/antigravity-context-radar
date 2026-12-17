@@ -3,7 +3,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
-import { collectUsageData } from './metrics.mjs';
+import { buildExportArtifact, collectUsageData } from './metrics.mjs';
 import { syncConvProjectsFromLS } from './projects.mjs';
 import { loadSettings, resolveDataDir, saveSettings } from './settings.mjs';
 import { playSystemSound } from './sound_wav.mjs';
@@ -67,6 +67,21 @@ function findBrowserExecutable() {
     for (const dir of (process.env.PATH || '').split(':')) {
       const full = path.join(dir, bin);
       if (fs.existsSync(full)) return full;
+    }
+  }
+  return null;
+}
+
+function findPythonWithTk() {
+  if (process.platform === 'linux' && !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY) {
+    return null;
+  }
+  for (const bin of ['python3', 'python']) {
+    try {
+      const res = spawnSync(bin, ['-c', 'import tkinter'], { stdio: 'ignore', timeout: 3000 });
+      if (res.status === 0) return bin;
+    } catch {
+      // Try next binary name.
     }
   }
   return null;
@@ -296,6 +311,7 @@ async function buildHudPayload(dataDir) {
   };
 
   if (settings.floatingScope === 'conversation' && sel) {
+    const gEval = sel.guardrails || data.guardrails;
     return {
       settings,
       scope: 'conversation',
@@ -320,6 +336,8 @@ async function buildHudPayload(dataDir) {
       lastCacheResetOverheadTokens: sel.lastCacheResetOverheadTokens,
       lastCacheResetIdleGapSec: sel.lastCacheResetIdleGapSec,
       contextBurn: sel.contextBurn,
+      guardrailAlerts: gEval?.alerts || [],
+      guardrailCount: gEval?.breachedCount || 0,
       runState: live.status,
       turnElapsedSec: live.elapsedSec,
       lastTurnDurationSec: live.lastTurnDurationSec,
@@ -358,6 +376,8 @@ async function buildHudPayload(dataDir) {
     lastCacheResetOverheadTokens: summary.lastCacheResetOverheadTokens,
     lastCacheResetIdleGapSec: summary.lastCacheResetIdleGapSec,
     contextBurn: summary.contextBurn,
+    guardrailAlerts: data.guardrails?.alerts || [],
+    guardrailCount: data.guardrails?.breachedCount || 0,
     runState: live.status,
     turnElapsedSec: live.elapsedSec,
     lastTurnDurationSec: live.lastTurnDurationSec,
@@ -526,6 +546,48 @@ export async function ensureFloatingServer({ dataDir = null, readAppHtml }) {
         return;
       }
 
+      if (req.method === 'POST' && pathname === '/api/export') {
+        const body = await readJsonBody(req);
+        const settings = loadSettings(dir);
+        await syncConvProjectsFromLS(dir, { throttleMs: 45000, timeoutMs: 3500 });
+        const days = body.days !== undefined ? Number(body.days) : settings.defaultTimeframeDays;
+        const convId =
+          typeof body.conversationId === 'string' && body.conversationId.trim()
+            ? body.conversationId.trim()
+            : null;
+        const projectId =
+          typeof body.projectId === 'string' && body.projectId.trim()
+            ? body.projectId.trim()
+            : settings.projectScope;
+        const expScope = body.scope === 'conversation' ? 'conversation' : 'global';
+        const data = collectUsageData({
+          days: Number.isFinite(days) ? days : settings.defaultTimeframeDays,
+          conversationId: convId,
+          projectId,
+          dataDir: dir,
+          contextWarningPct: settings.contextWarningPct,
+          contextDangerPct: settings.contextDangerPct,
+        });
+        const artifact = buildExportArtifact(data, {
+          format: typeof body.format === 'string' ? body.format : 'markdown',
+          scope: expScope,
+        });
+        const exportDir = path.join(dir, 'exports');
+        fs.mkdirSync(exportDir, { recursive: true });
+        const filePath = path.join(exportDir, artifact.filename);
+        fs.writeFileSync(filePath, artifact.content, 'utf8');
+        sendJson(res, 200, {
+          ok: true,
+          filename: artifact.filename,
+          filePath,
+          format: artifact.format,
+          mimeType: artifact.mimeType,
+          bytes: Buffer.byteLength(artifact.content, 'utf8'),
+          content: artifact.content,
+        });
+        return;
+      }
+
       sendJson(res, 404, { error: 'Not found' });
     } catch (err) {
       sendJson(res, 500, { error: err instanceof Error ? err.message : String(err) });
@@ -617,6 +679,41 @@ export async function launchFloatingWindow({
       url: srv.url,
       alwaysOnTop: settings.floatingAlwaysOnTop,
     };
+  }
+
+  const pyScript = path.join(rootDir, 'widgets', 'floating_hud.py');
+  if (
+    (process.platform === 'darwin' || process.platform === 'linux') &&
+    mode !== 'window' &&
+    fs.existsSync(pyScript)
+  ) {
+    const pyBin = findPythonWithTk();
+    if (pyBin) {
+      closeFloatingWidget(dir);
+      fs.mkdirSync(dir, { recursive: true });
+      const child = spawn(
+        pyBin,
+        [pyScript, '--api-base', srv.apiBase, '--token', srv.token, '--data-dir', dir],
+        { stdio: 'ignore', detached: false },
+      );
+
+      activeWidgetProc = child;
+      child.once('exit', () => {
+        if (activeWidgetProc === child) activeWidgetProc = null;
+      });
+
+      await new Promise((r) => setTimeout(r, 250));
+      if (child.exitCode === null) {
+        return {
+          launched: true,
+          mode: 'widget',
+          widgetType: 'tk-floating-hud',
+          pid: child.pid,
+          url: srv.url,
+          alwaysOnTop: settings.floatingAlwaysOnTop,
+        };
+      }
+    }
   }
 
   const profileDir = path.join(dir, 'float-profile');

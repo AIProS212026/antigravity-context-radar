@@ -9,7 +9,7 @@ import {
   ReadResourceRequestSchema,
 } from '@modelcontextprotocol/sdk/types.js';
 import { closeFloatingWidget, launchFloatingWindow, setWindowAlwaysOnTop } from './floating.mjs';
-import { collectUsageData, formatMarkdownReport } from './metrics.mjs';
+import { buildExportArtifact, collectUsageData, formatMarkdownReport } from './metrics.mjs';
 import { syncConvProjectsFromLS } from './projects.mjs';
 import { loadSettings, resolveDataDir, saveSettings } from './settings.mjs';
 import { SOUND_KINDS, playSystemSound } from './sound_wav.mjs';
@@ -35,7 +35,7 @@ function readAppHtml() {
 }
 
 const server = new Server(
-  { name: 'context-radar', version: '1.2.0' },
+  { name: 'context-radar', version: '1.3.0' },
   { capabilities: { tools: {}, resources: {} } },
 );
 
@@ -178,6 +178,26 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
         ui: { visibility: ['app'] },
       },
     },
+    {
+      name: 'export_radar_report',
+      title: 'Export Telemetry Report',
+      description:
+        'App-only tool to export active project, conversation, or timeframe telemetry to Markdown, JSON, or CSV.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          format: { type: 'string', enum: ['markdown', 'json', 'csv'] },
+          scope: { type: 'string', enum: ['global', 'conversation'] },
+          days: { type: 'number' },
+          conversationId: { type: 'string' },
+          projectId: { type: 'string' },
+        },
+        required: ['format'],
+      },
+      _meta: {
+        ui: { visibility: ['app'] },
+      },
+    },
   ],
 }));
 
@@ -247,6 +267,49 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
         { type: 'text', text: result.ok ? `Played ${args.kind}` : `Sound error: ${result.error}` },
       ],
       structuredContent: result,
+    };
+  }
+
+  if (name === 'export_radar_report') {
+    const settings = loadSettings(DATA_DIR);
+    await syncConvProjectsFromLS(DATA_DIR, { throttleMs: 45000, timeoutMs: 3500 });
+    const days = args.days !== undefined ? Number(args.days) : settings.defaultTimeframeDays;
+    const conversationId =
+      typeof args.conversationId === 'string' && args.conversationId.trim()
+        ? args.conversationId.trim()
+        : null;
+    const projectId =
+      typeof args.projectId === 'string' && args.projectId.trim()
+        ? args.projectId.trim()
+        : settings.projectScope;
+    const expScope = args.scope === 'conversation' ? 'conversation' : 'global';
+    const expData = collectUsageData({
+      days: Number.isFinite(days) ? days : settings.defaultTimeframeDays,
+      conversationId,
+      projectId,
+      dataDir: DATA_DIR,
+      contextWarningPct: settings.contextWarningPct,
+      contextDangerPct: settings.contextDangerPct,
+    });
+    const artifact = buildExportArtifact(expData, {
+      format: typeof args.format === 'string' ? args.format : 'markdown',
+      scope: expScope,
+    });
+    const exportDir = path.join(DATA_DIR, 'exports');
+    fs.mkdirSync(exportDir, { recursive: true });
+    const filePath = path.join(exportDir, artifact.filename);
+    fs.writeFileSync(filePath, artifact.content, 'utf8');
+    return {
+      content: [{ type: 'text', text: `Exported ${artifact.format.toUpperCase()} report to ${filePath}` }],
+      structuredContent: {
+        ok: true,
+        filename: artifact.filename,
+        filePath,
+        format: artifact.format,
+        mimeType: artifact.mimeType,
+        bytes: Buffer.byteLength(artifact.content, 'utf8'),
+        content: artifact.content,
+      },
     };
   }
 

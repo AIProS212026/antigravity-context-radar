@@ -17319,6 +17319,12 @@ var DEFAULT_SETTINGS = {
   floatingMode: "pill",
   floatingOpacity: 0.94,
   floatingScope: "conversation",
+  guardrails: {
+    enabled: true,
+    minTokensPerSec: 25,
+    maxCacheResetsPerConv: 5,
+    maxRequestsPerConv: 100
+  },
   apiEstimator: {
     enabled: false,
     currencySymbol: "$",
@@ -17331,7 +17337,8 @@ var DEFAULT_SETTINGS = {
     onError: true,
     onContextThreshold: true,
     onCacheReset: true,
-    onSubagentComplete: true
+    onSubagentComplete: true,
+    onGuardrailAlert: true
   }
 };
 var VALID_THEMES = /* @__PURE__ */ new Set(["auto", "light", "dark"]);
@@ -17378,6 +17385,7 @@ function normalizeApiRates(rawRates) {
 function normalizeSettings(raw = {}) {
   const src = raw && typeof raw === "object" ? raw : {};
   const rawSounds = src.sounds && typeof src.sounds === "object" ? src.sounds : {};
+  const rawGuard = src.guardrails && typeof src.guardrails === "object" ? src.guardrails : {};
   const rawEst = src.apiEstimator && typeof src.apiEstimator === "object" ? src.apiEstimator : {};
   const theme = VALID_THEMES.has(src.theme) ? src.theme : DEFAULT_SETTINGS.theme;
   const projectScope = VALID_PROJECT_SCOPES.has(src.projectScope) ? src.projectScope : DEFAULT_SETTINGS.projectScope;
@@ -17412,6 +17420,23 @@ function normalizeSettings(raw = {}) {
     floatingMode,
     floatingOpacity,
     floatingScope,
+    guardrails: {
+      enabled: typeof rawGuard.enabled === "boolean" ? rawGuard.enabled : DEFAULT_SETTINGS.guardrails.enabled,
+      minTokensPerSec: Math.round(
+        clamp(rawGuard.minTokensPerSec, 0, 500, DEFAULT_SETTINGS.guardrails.minTokensPerSec)
+      ),
+      maxCacheResetsPerConv: Math.round(
+        clamp(
+          rawGuard.maxCacheResetsPerConv,
+          0,
+          200,
+          DEFAULT_SETTINGS.guardrails.maxCacheResetsPerConv
+        )
+      ),
+      maxRequestsPerConv: Math.round(
+        clamp(rawGuard.maxRequestsPerConv, 0, 5e3, DEFAULT_SETTINGS.guardrails.maxRequestsPerConv)
+      )
+    },
     apiEstimator: {
       enabled: typeof rawEst.enabled === "boolean" ? rawEst.enabled : DEFAULT_SETTINGS.apiEstimator.enabled,
       currencySymbol,
@@ -17424,7 +17449,8 @@ function normalizeSettings(raw = {}) {
       onError: typeof rawSounds.onError === "boolean" ? rawSounds.onError : DEFAULT_SETTINGS.sounds.onError,
       onContextThreshold: typeof rawSounds.onContextThreshold === "boolean" ? rawSounds.onContextThreshold : DEFAULT_SETTINGS.sounds.onContextThreshold,
       onCacheReset: typeof rawSounds.onCacheReset === "boolean" ? rawSounds.onCacheReset : DEFAULT_SETTINGS.sounds.onCacheReset,
-      onSubagentComplete: typeof rawSounds.onSubagentComplete === "boolean" ? rawSounds.onSubagentComplete : DEFAULT_SETTINGS.sounds.onSubagentComplete
+      onSubagentComplete: typeof rawSounds.onSubagentComplete === "boolean" ? rawSounds.onSubagentComplete : DEFAULT_SETTINGS.sounds.onSubagentComplete,
+      onGuardrailAlert: typeof rawSounds.onGuardrailAlert === "boolean" ? rawSounds.onGuardrailAlert : DEFAULT_SETTINGS.sounds.onGuardrailAlert
     }
   };
 }
@@ -17449,6 +17475,10 @@ function saveSettings(dataDir = null, patch = {}) {
   const merged = normalizeSettings({
     ...current,
     ...p,
+    guardrails: {
+      ...current.guardrails,
+      ...p.guardrails && typeof p.guardrails === "object" ? p.guardrails : {}
+    },
     apiEstimator: {
       ...current.apiEstimator,
       ...p.apiEstimator && typeof p.apiEstimator === "object" ? p.apiEstimator : {}
@@ -18809,13 +18839,15 @@ function collectUsageData({
   maxConversations = 100,
   contextWarningPct = null,
   contextDangerPct = null,
-  apiEstimator = null
+  apiEstimator = null,
+  guardrails = null
 } = {}) {
   const resolvedDataDir = resolveDataDir(dataDir);
   const settings = loadSettings(resolvedDataDir);
   const warnPct = typeof contextWarningPct === "number" && Number.isFinite(contextWarningPct) ? contextWarningPct : settings.contextWarningPct;
   const dangerPct = typeof contextDangerPct === "number" && Number.isFinite(contextDangerPct) ? contextDangerPct : settings.contextDangerPct;
   const resolvedEstimator = apiEstimator && typeof apiEstimator === "object" ? apiEstimator : settings.apiEstimator;
+  const resolvedGuardrails = guardrails && typeof guardrails === "object" ? guardrails : settings.guardrails;
   const roots = getBrainAndAnnotationDirs();
   const annotationsDirs = roots.map((r) => r.annotationsDir);
   const { byConv: timingsByConv, timingHookActive } = loadTimingsMap(resolvedDataDir);
@@ -19026,7 +19058,20 @@ function collectUsageData({
         mainConversations: 0,
         subagentRuns: 0,
         requests: 0,
+        mainRequests: 0,
+        subagentRequests: 0,
         outputTokens: 0,
+        uncachedInputTokens: 0,
+        cacheReadTokens: 0,
+        warmUncachedInputTokens: 0,
+        warmCacheReadTokens: 0,
+        cacheResets: 0,
+        cacheResetOverheadTokens: 0,
+        toolCalls: 0,
+        userTurns: 0,
+        peakContextTokens: 0,
+        peakContextPct: 0,
+        _speedSamples: [],
         _lastActiveMs: 0
       };
       projStatsMap.set(pid, b);
@@ -19041,20 +19086,50 @@ function collectUsageData({
   if (activeProjectId) ensureProjBucket(activeProjectId);
   for (const conv of parsed) {
     const bucket = ensureProjBucket(conv.projectId || "outside-of-project");
-    if (conv.isSubagent) bucket.subagentRuns += 1;
-    else bucket.mainConversations += 1;
+    if (conv.isSubagent) {
+      bucket.subagentRuns += 1;
+      bucket.subagentRequests += conv.requests;
+    } else {
+      bucket.mainConversations += 1;
+      bucket.mainRequests += conv.requests;
+    }
     bucket.requests += conv.requests;
     bucket.outputTokens += conv.outputTokens;
+    bucket.uncachedInputTokens += conv.uncachedInputTokens;
+    bucket.cacheReadTokens += conv.cacheReadTokens;
+    bucket.warmUncachedInputTokens += conv.warmUncachedInputTokens;
+    bucket.warmCacheReadTokens += conv.warmCacheReadTokens;
+    bucket.cacheResets += conv.cacheResets;
+    bucket.cacheResetOverheadTokens += conv.cacheResetOverheadTokens || 0;
+    bucket.toolCalls += conv.toolCalls;
+    bucket.userTurns += conv.userTurns;
+    if (conv.peakContextTokens >= bucket.peakContextTokens) {
+      bucket.peakContextTokens = conv.peakContextTokens;
+      bucket.peakContextPct = conv.peakContextPct;
+    }
+    if (Array.isArray(conv._speedSamples) && conv._speedSamples.length) {
+      bucket._speedSamples.push(...conv._speedSamples);
+    }
     if (conv.updatedAtMs > bucket._lastActiveMs) {
       bucket._lastActiveMs = conv.updatedAtMs;
     }
   }
-  const projects = Array.from(projStatsMap.values()).map(({ _lastActiveMs, ...rest }) => ({
-    ...rest,
-    lastActiveAt: _lastActiveMs > 0 ? new Date(_lastActiveMs).toISOString() : null,
-    _lastActiveMs,
-    isActive: rest.id === activeProjectId
-  })).sort((a, b) => {
+  const projects = Array.from(projStatsMap.values()).map(({ _lastActiveMs, _speedSamples, warmUncachedInputTokens, warmCacheReadTokens, ...rest }) => {
+    const promptTotal = rest.uncachedInputTokens + rest.cacheReadTokens;
+    const warmTotal2 = warmUncachedInputTokens + warmCacheReadTokens;
+    const spdStats = computeSpeedStats(_speedSamples);
+    return {
+      ...rest,
+      subagentRequestShare: rest.requests > 0 ? round4(rest.subagentRequests / rest.requests) : 0,
+      totalPromptTokens: promptTotal,
+      cacheHitRate: promptTotal > 0 ? round4(rest.cacheReadTokens / promptTotal) : 0,
+      warmCacheHitRate: warmTotal2 > 0 ? round4(warmCacheReadTokens / warmTotal2) : 0,
+      ...spdStats,
+      lastActiveAt: _lastActiveMs > 0 ? new Date(_lastActiveMs).toISOString() : null,
+      _lastActiveMs,
+      isActive: rest.id === activeProjectId
+    };
+  }).sort((a, b) => {
     if (a.isActive !== b.isActive) return a.isActive ? -1 : 1;
     if (a._lastActiveMs !== b._lastActiveMs) return b._lastActiveMs - a._lastActiveMs;
     return a.name.localeCompare(b.name);
@@ -19360,12 +19435,15 @@ function collectUsageData({
         modelSwitches: targetConv._modelSwitches || 0,
         multiModelTurns: targetConv._multiModelTurns || 0
       }),
+      guardrails: evaluateGuardrails(targetConv, [targetConv], resolvedGuardrails),
       timelineTotal: fullTimeline.length,
       timelineTruncated: truncated,
       timeline
     };
   }
   const nowMs = Date.now();
+  const dailyTrends = buildDailyTrends(scopedParsed, nowMs);
+  const guardrailsEval = evaluateGuardrails(targetConv, scopedParsed, resolvedGuardrails);
   const hookTsMs = typeof activeCtx?.ts_ms === "number" ? activeCtx.ts_ms : 0;
   const hookRunning = activeCtx?.runState === "running" && hookTsMs > 0 && nowMs - hookTsMs < 5 * 60 * 1e3;
   const cachedActiveConv = activeConversationId ? convProjCache.byConv?.[activeConversationId] : null;
@@ -19466,9 +19544,171 @@ function collectUsageData({
     tools,
     cacheDiagnostics,
     modelTiers,
+    dailyTrends,
+    guardrails: guardrailsEval,
     byModel,
     conversations,
     selectedConversation
+  };
+}
+function toLocalDateKey(ms) {
+  const d = new Date(ms);
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
+function shortDateLabel(dateKey) {
+  const parts = String(dateKey || "").split("-");
+  if (parts.length !== 3) return dateKey;
+  const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  const mo = months[Number(parts[1]) - 1] || parts[1];
+  return `${mo} ${Number(parts[2])}`;
+}
+function buildDailyTrends(scopedParsed, nowMs = Date.now()) {
+  const dayMs = 24 * 60 * 60 * 1e3;
+  const bucketMap = /* @__PURE__ */ new Map();
+  const days30 = [];
+  const anchor2 = new Date(nowMs);
+  anchor2.setHours(12, 0, 0, 0);
+  for (let offset = 29; offset >= 0; offset--) {
+    const key = toLocalDateKey(anchor2.getTime() - offset * dayMs);
+    const bucket = {
+      date: key,
+      label: shortDateLabel(key),
+      requests: 0,
+      mainRequests: 0,
+      subagentRequests: 0,
+      outputTokens: 0,
+      cacheReadTokens: 0,
+      uncachedInputTokens: 0,
+      cacheResets: 0,
+      _convIds: /* @__PURE__ */ new Set()
+    };
+    bucketMap.set(key, bucket);
+    days30.push(bucket);
+  }
+  for (const conv of scopedParsed || []) {
+    for (const req of conv._timeline || []) {
+      const tsMs = req.createdAt ? Date.parse(req.createdAt) : conv.updatedAtMs;
+      if (!Number.isFinite(tsMs)) continue;
+      const key = toLocalDateKey(tsMs);
+      const b = bucketMap.get(key);
+      if (!b) continue;
+      b.requests += 1;
+      if (conv.isSubagent) b.subagentRequests += 1;
+      else b.mainRequests += 1;
+      b.outputTokens += req.outputTokens || 0;
+      b.cacheReadTokens += req.cacheReadTokens || 0;
+      b.uncachedInputTokens += req.uncachedInputTokens || 0;
+      if (Array.isArray(req.flags) && req.flags.includes("cache_reset")) {
+        b.cacheResets += 1;
+      }
+      b._convIds.add(conv.id);
+    }
+  }
+  const normalized30 = days30.map(({ _convIds, ...rest }) => ({
+    ...rest,
+    conversations: _convIds.size
+  }));
+  const normalized7 = normalized30.slice(-7);
+  return {
+    days7: normalized7,
+    days30: normalized30,
+    total7dRequests: normalized7.reduce((acc, d) => acc + d.requests, 0),
+    total7dOutputTokens: normalized7.reduce((acc, d) => acc + d.outputTokens, 0),
+    total30dRequests: normalized30.reduce((acc, d) => acc + d.requests, 0),
+    total30dOutputTokens: normalized30.reduce((acc, d) => acc + d.outputTokens, 0)
+  };
+}
+function evaluateConversationGuardrails(conv, guardrailsCfg) {
+  if (!conv || !guardrailsCfg?.enabled) return [];
+  const alerts = [];
+  const minTps = Number(guardrailsCfg.minTokensPerSec || 0);
+  const maxResets = Number(guardrailsCfg.maxCacheResetsPerConv || 0);
+  const maxReqs = Number(guardrailsCfg.maxRequestsPerConv || 0);
+  if (minTps > 0 && Number(conv.speedSampleCount || 0) >= 3 && conv.avgTokensPerSec !== null && conv.avgTokensPerSec !== void 0 && conv.avgTokensPerSec < minTps) {
+    alerts.push({
+      rule: "low_speed",
+      severity: conv.avgTokensPerSec < minTps * 0.6 ? "danger" : "warn",
+      convId: conv.id,
+      convTitle: conv.title,
+      metricValue: conv.avgTokensPerSec,
+      threshold: minTps,
+      message: `Avg speed ${conv.avgTokensPerSec} tok/s is below ${minTps} tok/s floor (${conv.title})`
+    });
+  }
+  if (maxResets > 0 && Number(conv.cacheResets || 0) > maxResets) {
+    alerts.push({
+      rule: "cache_resets",
+      severity: conv.cacheResets >= maxResets * 2 ? "danger" : "warn",
+      convId: conv.id,
+      convTitle: conv.title,
+      metricValue: conv.cacheResets,
+      threshold: maxResets,
+      message: `${conv.cacheResets} cache resets exceeded limit of ${maxResets} (${conv.title})`
+    });
+  }
+  if (maxReqs > 0 && Number(conv.requests || 0) > maxReqs) {
+    alerts.push({
+      rule: "request_budget",
+      severity: conv.requests >= maxReqs * 1.5 ? "danger" : "warn",
+      convId: conv.id,
+      convTitle: conv.title,
+      metricValue: conv.requests,
+      threshold: maxReqs,
+      message: `${conv.requests} requests exceeded budget of ${maxReqs} (${conv.title})`
+    });
+  }
+  return alerts;
+}
+function evaluateGuardrails(targetConv, scopedParsed, guardrailsCfg) {
+  const cfg = {
+    enabled: Boolean(guardrailsCfg?.enabled),
+    minTokensPerSec: Number(guardrailsCfg?.minTokensPerSec ?? 25),
+    maxCacheResetsPerConv: Number(guardrailsCfg?.maxCacheResetsPerConv ?? 5),
+    maxRequestsPerConv: Number(guardrailsCfg?.maxRequestsPerConv ?? 100)
+  };
+  if (!cfg.enabled) {
+    return {
+      enabled: false,
+      config: cfg,
+      alerts: [],
+      breachedCount: 0,
+      breachingConversations: 0
+    };
+  }
+  let breachingConversations = 0;
+  for (const c of scopedParsed || []) {
+    if (evaluateConversationGuardrails(c, cfg).length > 0) {
+      breachingConversations += 1;
+    }
+  }
+  const targetAlerts = targetConv ? evaluateConversationGuardrails(targetConv, cfg) : [];
+  if (!targetAlerts.length && (scopedParsed || []).length > 0 && cfg.minTokensPerSec > 0) {
+    const samples = [];
+    for (const c of scopedParsed || []) {
+      if (Array.isArray(c._speedSamples)) samples.push(...c._speedSamples);
+    }
+    const spd = computeSpeedStats(samples);
+    if (spd.speedSampleCount >= 3 && spd.avgTokensPerSec !== null && spd.avgTokensPerSec < cfg.minTokensPerSec) {
+      targetAlerts.push({
+        rule: "low_speed",
+        severity: spd.avgTokensPerSec < cfg.minTokensPerSec * 0.6 ? "danger" : "warn",
+        convId: null,
+        convTitle: "Scope Aggregate",
+        metricValue: spd.avgTokensPerSec,
+        threshold: cfg.minTokensPerSec,
+        message: `Scope avg speed ${spd.avgTokensPerSec} tok/s is below ${cfg.minTokensPerSec} tok/s floor`
+      });
+    }
+  }
+  return {
+    enabled: true,
+    config: cfg,
+    alerts: targetAlerts,
+    breachedCount: targetAlerts.length,
+    breachingConversations
   };
 }
 function fmtNum(n) {
@@ -19521,7 +19761,25 @@ function formatMarkdownReport(data) {
       `- **Turn Time Split**: LLM ${ts.llmPct}% (${ts.llmSec}s) | Tools ${ts.toolPct}% (${ts.toolSec}s) | Subagents ${ts.subagentPct}% (${ts.subagentSec}s)`
     );
   }
+  if (data.guardrails?.breachedCount > 0) {
+    lines.push(
+      `- **Guardrail Alerts**: ${data.guardrails.alerts.map((a) => a.message).join(" | ")}`
+    );
+  }
   lines.push("");
+  if (data.selectedProjectId === "all" && (data.projects?.length || 0) > 1) {
+    lines.push("## Projects Comparison");
+    lines.push("");
+    lines.push("| Project | Convs | Subagent Share | Requests | Output | Warm Cache | Resets | Avg tok/s |");
+    lines.push("| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |");
+    for (const p of data.projects) {
+      if (!p.requests && !p.mainConversations) continue;
+      lines.push(
+        `| ${p.name.replace(/\|/g, "/")} | ${fmtNum(p.mainConversations)} | ${fmtPct(p.subagentRequestShare)} | ${fmtNum(p.requests)} | ${fmtTok(p.outputTokens)} | ${fmtPct(p.warmCacheHitRate)} | ${fmtNum(p.cacheResets)} | ${p.avgTokensPerSec ?? "\u2014"} |`
+      );
+    }
+    lines.push("");
+  }
   if (data.cacheDiagnostics?.totalResets > 0 && data.cacheDiagnostics.byReason?.length) {
     lines.push("## Cache Reset Diagnostics");
     lines.push("");
@@ -19630,6 +19888,137 @@ function formatMarkdownReport(data) {
   }
   return lines.join("\n");
 }
+function csvCell(val) {
+  if (val === null || val === void 0) return "";
+  const s = String(val);
+  if (/[",\r\n]/.test(s)) {
+    return `"${s.replace(/"/g, '""')}"`;
+  }
+  return s;
+}
+function formatCsvReport(data, { scope = "global" } = {}) {
+  const rows = [];
+  if (scope === "conversation" && data?.selectedConversation?.timeline?.length) {
+    rows.push([
+      "req_index",
+      "turn_index",
+      "created_at",
+      "model",
+      "tier",
+      "context_tokens",
+      "context_window",
+      "context_pct",
+      "cache_read_tokens",
+      "uncached_input_tokens",
+      "output_tokens",
+      "cache_hit_rate",
+      "duration_sec",
+      "tokens_per_sec",
+      "speed_source",
+      "tool_calls",
+      "idle_gap_sec",
+      "cache_reset_reason",
+      "cache_reset_overhead_tokens",
+      "flags"
+    ]);
+    for (const r of data.selectedConversation.timeline) {
+      rows.push([
+        r.index,
+        r.turnIndex ?? "",
+        r.createdAt || "",
+        r.model || "",
+        r.tier || "",
+        r.contextTokens,
+        r.contextWindow,
+        r.contextPct,
+        r.cacheReadTokens,
+        r.uncachedInputTokens,
+        r.outputTokens,
+        r.cacheHitRate,
+        r.durationSec ?? "",
+        r.tokensPerSec ?? "",
+        r.speedSource || "",
+        r.toolCalls,
+        r.idleGapSec ?? "",
+        r.cacheResetReason || "",
+        r.cacheResetOverheadTokens ?? "",
+        Array.isArray(r.flags) ? r.flags.join(";") : ""
+      ]);
+    }
+  } else {
+    rows.push([
+      "conversation_id",
+      "title",
+      "project_name",
+      "is_subagent",
+      "subagent_type",
+      "updated_at",
+      "requests",
+      "user_turns",
+      "tool_calls",
+      "compactions",
+      "uncached_input_tokens",
+      "cache_read_tokens",
+      "output_tokens",
+      "warm_cache_hit_rate",
+      "cache_resets",
+      "cache_reset_overhead_tokens",
+      "peak_context_tokens",
+      "peak_context_pct",
+      "avg_tokens_per_sec",
+      "median_tokens_per_sec",
+      "peak_tokens_per_sec",
+      "models"
+    ]);
+    for (const c of data?.conversations || []) {
+      rows.push([
+        c.id,
+        c.title,
+        c.projectName || "",
+        c.isSubagent ? "true" : "false",
+        c.subagentType || "",
+        c.updatedAt || "",
+        c.requests,
+        c.userTurns,
+        c.toolCalls,
+        c.compactionRequests,
+        c.uncachedInputTokens,
+        c.cacheReadTokens,
+        c.outputTokens,
+        c.warmCacheHitRate,
+        c.cacheResets,
+        c.cacheResetOverheadTokens ?? 0,
+        c.peakContextTokens,
+        c.peakContextPct,
+        c.avgTokensPerSec ?? "",
+        c.medianTokensPerSec ?? "",
+        c.peakTokensPerSec ?? "",
+        Array.isArray(c.models) ? c.models.join(";") : ""
+      ]);
+    }
+  }
+  return rows.map((row) => row.map(csvCell).join(",")).join("\n") + "\n";
+}
+function buildExportArtifact(data, { format = "markdown", scope = "global" } = {}) {
+  const rawFmt = String(format || "markdown").toLowerCase();
+  const normFmt = rawFmt === "md" || rawFmt === "markdown" ? "markdown" : rawFmt === "csv" ? "csv" : "json";
+  const ext = normFmt === "markdown" ? "md" : normFmt;
+  const mimeType = normFmt === "markdown" ? "text/markdown; charset=utf-8" : normFmt === "csv" ? "text/csv; charset=utf-8" : "application/json; charset=utf-8";
+  const baseLabel = scope === "conversation" && data?.selectedConversation ? data.selectedConversation.title || data.selectedConversation.id.slice(0, 8) : data?.selectedProjectName || "all-projects";
+  const slug = String(baseLabel).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 32) || "report";
+  const tf = data?.timeframeDays > 0 ? `${data.timeframeDays}d` : "all";
+  const dateStamp = toLocalDateKey(Date.now());
+  const filename = `context-radar-${slug}-${tf}-${dateStamp}.${ext}`;
+  let content = "";
+  if (normFmt === "json") {
+    content = JSON.stringify(data, null, 2) + "\n";
+  } else if (normFmt === "csv") {
+    content = formatCsvReport(data, { scope });
+  } else {
+    content = formatMarkdownReport(data) + "\n";
+  }
+  return { format: normFmt, ext, mimeType, filename, content };
+}
 
 // src/sound_wav.mjs
 var import_node_child_process = require("node:child_process");
@@ -19640,7 +20029,8 @@ var SOUND_KINDS = [
   "error_alert",
   "context_threshold",
   "cache_reset",
-  "subagent_complete"
+  "subagent_complete",
+  "guardrail_alert"
 ];
 var CUE_RECIPES = {
   turn_complete: [
@@ -19663,6 +20053,10 @@ var CUE_RECIPES = {
   subagent_complete: [
     { freq: 783.99, durMs: 75, gapMs: 22 },
     { freq: 987.77, durMs: 135, gapMs: 0 }
+  ],
+  guardrail_alert: [
+    { freq: 698.46, durMs: 85, gapMs: 45 },
+    { freq: 523.25, durMs: 130, gapMs: 0 }
   ]
 };
 function synthesizeWavBuffer(kind, volume = 0.6) {
@@ -19812,6 +20206,19 @@ function findBrowserExecutable() {
     for (const dir of (process.env.PATH || "").split(":")) {
       const full = import_node_path5.default.join(dir, bin);
       if (import_node_fs5.default.existsSync(full)) return full;
+    }
+  }
+  return null;
+}
+function findPythonWithTk() {
+  if (process.platform === "linux" && !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY) {
+    return null;
+  }
+  for (const bin of ["python3", "python"]) {
+    try {
+      const res = (0, import_node_child_process2.spawnSync)(bin, ["-c", "import tkinter"], { stdio: "ignore", timeout: 3e3 });
+      if (res.status === 0) return bin;
+    } catch {
     }
   }
   return null;
@@ -20026,6 +20433,7 @@ async function buildHudPayload(dataDir) {
     activeTier: null
   };
   if (settings.floatingScope === "conversation" && sel) {
+    const gEval = sel.guardrails || data.guardrails;
     return {
       settings,
       scope: "conversation",
@@ -20050,6 +20458,8 @@ async function buildHudPayload(dataDir) {
       lastCacheResetOverheadTokens: sel.lastCacheResetOverheadTokens,
       lastCacheResetIdleGapSec: sel.lastCacheResetIdleGapSec,
       contextBurn: sel.contextBurn,
+      guardrailAlerts: gEval?.alerts || [],
+      guardrailCount: gEval?.breachedCount || 0,
       runState: live.status,
       turnElapsedSec: live.elapsedSec,
       lastTurnDurationSec: live.lastTurnDurationSec,
@@ -20085,6 +20495,8 @@ async function buildHudPayload(dataDir) {
     lastCacheResetOverheadTokens: summary.lastCacheResetOverheadTokens,
     lastCacheResetIdleGapSec: summary.lastCacheResetIdleGapSec,
     contextBurn: summary.contextBurn,
+    guardrailAlerts: data.guardrails?.alerts || [],
+    guardrailCount: data.guardrails?.breachedCount || 0,
     runState: live.status,
     turnElapsedSec: live.elapsedSec,
     lastTurnDurationSec: live.lastTurnDurationSec,
@@ -20227,6 +20639,41 @@ async function ensureFloatingServer({ dataDir = null, readAppHtml: readAppHtml2 
         sendJson(res, 200, { ok: true, alwaysOnTop: settings.floatingAlwaysOnTop, applied });
         return;
       }
+      if (req.method === "POST" && pathname === "/api/export") {
+        const body = await readJsonBody(req);
+        const settings = loadSettings(dir);
+        await syncConvProjectsFromLS(dir, { throttleMs: 45e3, timeoutMs: 3500 });
+        const days = body.days !== void 0 ? Number(body.days) : settings.defaultTimeframeDays;
+        const convId = typeof body.conversationId === "string" && body.conversationId.trim() ? body.conversationId.trim() : null;
+        const projectId = typeof body.projectId === "string" && body.projectId.trim() ? body.projectId.trim() : settings.projectScope;
+        const expScope = body.scope === "conversation" ? "conversation" : "global";
+        const data = collectUsageData({
+          days: Number.isFinite(days) ? days : settings.defaultTimeframeDays,
+          conversationId: convId,
+          projectId,
+          dataDir: dir,
+          contextWarningPct: settings.contextWarningPct,
+          contextDangerPct: settings.contextDangerPct
+        });
+        const artifact = buildExportArtifact(data, {
+          format: typeof body.format === "string" ? body.format : "markdown",
+          scope: expScope
+        });
+        const exportDir = import_node_path5.default.join(dir, "exports");
+        import_node_fs5.default.mkdirSync(exportDir, { recursive: true });
+        const filePath = import_node_path5.default.join(exportDir, artifact.filename);
+        import_node_fs5.default.writeFileSync(filePath, artifact.content, "utf8");
+        sendJson(res, 200, {
+          ok: true,
+          filename: artifact.filename,
+          filePath,
+          format: artifact.format,
+          mimeType: artifact.mimeType,
+          bytes: Buffer.byteLength(artifact.content, "utf8"),
+          content: artifact.content
+        });
+        return;
+      }
       sendJson(res, 404, { error: "Not found" });
     } catch (err) {
       sendJson(res, 500, { error: err instanceof Error ? err.message : String(err) });
@@ -20306,6 +20753,34 @@ async function launchFloatingWindow({
       url: srv.url,
       alwaysOnTop: settings.floatingAlwaysOnTop
     };
+  }
+  const pyScript = import_node_path5.default.join(rootDir, "widgets", "floating_hud.py");
+  if ((process.platform === "darwin" || process.platform === "linux") && mode !== "window" && import_node_fs5.default.existsSync(pyScript)) {
+    const pyBin = findPythonWithTk();
+    if (pyBin) {
+      closeFloatingWidget(dir);
+      import_node_fs5.default.mkdirSync(dir, { recursive: true });
+      const child = (0, import_node_child_process2.spawn)(
+        pyBin,
+        [pyScript, "--api-base", srv.apiBase, "--token", srv.token, "--data-dir", dir],
+        { stdio: "ignore", detached: false }
+      );
+      activeWidgetProc = child;
+      child.once("exit", () => {
+        if (activeWidgetProc === child) activeWidgetProc = null;
+      });
+      await new Promise((r) => setTimeout(r, 250));
+      if (child.exitCode === null) {
+        return {
+          launched: true,
+          mode: "widget",
+          widgetType: "tk-floating-hud",
+          pid: child.pid,
+          url: srv.url,
+          alwaysOnTop: settings.floatingAlwaysOnTop
+        };
+      }
+    }
   }
   const profileDir = import_node_path5.default.join(dir, "float-profile");
   if (activeWindowPort === srv.port && focusExistingBrowserWindow(profileDir, settings.floatingAlwaysOnTop)) {
@@ -20389,7 +20864,7 @@ function readAppHtml() {
   return import_node_fs6.default.readFileSync(htmlPath, "utf8");
 }
 var server = new Server(
-  { name: "context-radar", version: "1.2.0" },
+  { name: "context-radar", version: "1.3.0" },
   { capabilities: { tools: {}, resources: {} } }
 );
 var INPUT_SCHEMA = {
@@ -20523,6 +20998,25 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
       _meta: {
         ui: { visibility: ["app"] }
       }
+    },
+    {
+      name: "export_radar_report",
+      title: "Export Telemetry Report",
+      description: "App-only tool to export active project, conversation, or timeframe telemetry to Markdown, JSON, or CSV.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          format: { type: "string", enum: ["markdown", "json", "csv"] },
+          scope: { type: "string", enum: ["global", "conversation"] },
+          days: { type: "number" },
+          conversationId: { type: "string" },
+          projectId: { type: "string" }
+        },
+        required: ["format"]
+      },
+      _meta: {
+        ui: { visibility: ["app"] }
+      }
     }
   ]
 }));
@@ -20579,6 +21073,42 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
         { type: "text", text: result.ok ? `Played ${args.kind}` : `Sound error: ${result.error}` }
       ],
       structuredContent: result
+    };
+  }
+  if (name === "export_radar_report") {
+    const settings2 = loadSettings(DATA_DIR);
+    await syncConvProjectsFromLS(DATA_DIR, { throttleMs: 45e3, timeoutMs: 3500 });
+    const days2 = args.days !== void 0 ? Number(args.days) : settings2.defaultTimeframeDays;
+    const conversationId2 = typeof args.conversationId === "string" && args.conversationId.trim() ? args.conversationId.trim() : null;
+    const projectId2 = typeof args.projectId === "string" && args.projectId.trim() ? args.projectId.trim() : settings2.projectScope;
+    const expScope = args.scope === "conversation" ? "conversation" : "global";
+    const expData = collectUsageData({
+      days: Number.isFinite(days2) ? days2 : settings2.defaultTimeframeDays,
+      conversationId: conversationId2,
+      projectId: projectId2,
+      dataDir: DATA_DIR,
+      contextWarningPct: settings2.contextWarningPct,
+      contextDangerPct: settings2.contextDangerPct
+    });
+    const artifact = buildExportArtifact(expData, {
+      format: typeof args.format === "string" ? args.format : "markdown",
+      scope: expScope
+    });
+    const exportDir = import_node_path6.default.join(DATA_DIR, "exports");
+    import_node_fs6.default.mkdirSync(exportDir, { recursive: true });
+    const filePath = import_node_path6.default.join(exportDir, artifact.filename);
+    import_node_fs6.default.writeFileSync(filePath, artifact.content, "utf8");
+    return {
+      content: [{ type: "text", text: `Exported ${artifact.format.toUpperCase()} report to ${filePath}` }],
+      structuredContent: {
+        ok: true,
+        filename: artifact.filename,
+        filePath,
+        format: artifact.format,
+        mimeType: artifact.mimeType,
+        bytes: Buffer.byteLength(artifact.content, "utf8"),
+        content: artifact.content
+      }
     };
   }
   if (name !== "open_context_radar" && name !== "get_telemetry_report" && name !== "refresh_radar_data") {

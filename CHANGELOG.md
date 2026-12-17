@@ -5,6 +5,21 @@ All notable changes to **Antigravity Context Radar** will be documented in this 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.3.0] - 2026-12-17
+
+### Added
+- **Projects Comparison Tab & Daily Activity Trends (`Projects` tab)** (`src/metrics.mjs`, `src/ui/app.ts`):
+  - Enriches `projects` entries with `subagentRequestShare`, `warmCacheHitRate`, `cacheResets`, and speed stats (`avgTokensPerSec`) for side-by-side cross-project comparison; clicking any row switches Project Scope and opens `Overview`.
+  - Adds `dailyTrends` (`7d` / `30d` window toggle) with dual SVG charts for **Requests per Day** (Main vs. Subagents stacked) and **Output Tokens per Day** (bar + trend polyline).
+- **Local Personal Guardrails** (`src/settings.mjs`, `src/metrics.mjs`, `src/sound_wav.mjs`, `src/ui/sound.ts`, `src/ui/app.ts`, `widgets/floating_widget.ps1`):
+  - Evaluates configurable soft thresholds (`minTokensPerSec`, `maxCacheResetsPerConv`, `maxRequestsPerConv`) per conversation and scope, surfacing header/banner alerts in the dashboard, `!N` alert badges on Floating HUDs, and optional `guardrail_alert` sound cues.
+- **One-Click Report Export (MD / JSON / CSV)** (`src/metrics.mjs`, `src/server.mjs`, `src/floating.mjs`, `src/cli.mjs`, `src/ui/app.ts`):
+  - Adds `formatCsvReport` (RFC-4180 compliant) and `buildExportArtifact`, header `MD | JSON | CSV` export buttons, MCP `export_radar_report` + standalone `POST /api/export` file-saving routes, and `--csv` support in `radar_report.mjs`.
+- **Cross-Platform macOS & Linux Floating HUD** (`widgets/floating_hud.py`, `src/floating.mjs`, `scripts/install.sh`):
+  - Adds a zero-dependency Python 3 Tkinter borderless floating overlay (`Pill` / `Card`, drag coordinates, Dark/Light theme, Always on Top, Opacity, live turn timer, Tier/Model, Context Burn, Cache Reset age, and Guardrail `!N` badge) on macOS/Linux with automatic browser window fallback.
+- **Automated Test Suite, CI & Documentation Media** (`test/*.test.mjs`, `.github/workflows/ci.yml`, `docs/screenshots/`):
+  - Adds unit + integration tests runnable via `npm test` (`node --test`), cross-platform CI matrix (Ubuntu + Windows, Node 20/22), and sanitized walkthrough GIF + screenshots in `docs/screenshots/`.
+
 ## [1.2.0] - 2026-12-16
 
 ### Added

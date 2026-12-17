@@ -26,11 +26,7 @@ scoped automatically to your active project or across all projects.
 1. **Frameless Floating HUD Object (`open_floating_radar` / `close_floating_radar`)**:
    - Call `open_floating_radar` when the user asks for a **floating object /
      floating HUD / overlay** over their desktop or Antigravity window.
-   - On Windows, launches a borderless, transparent, draggable, single-instance
-     WPF HUD overlay (`Pill` or `Card` style, configurable opacity, scope
-     `Active Conv` / `Active Project` / `Global`, and HUD-only Always on Top)
-     backed by a loopback `127.0.0.1` `/api/hud` endpoint (`mode: "window"` or
-     non-Windows falls back to a standalone browser window).
+   - On Windows, launches a borderless WPF overlay (`widgets/floating_widget.ps1`); on macOS & Linux, launches a lightweight Python Tkinter overlay (`widgets/floating_hud.py`, falling back to a standalone browser window if Tk is unavailable), with `Pill` or `Card` style, configurable opacity, scope (`Active Conv` / `Active Project` / `Global`), guardrail `!N` badges, and HUD-only Always on Top backed by `127.0.0.1` `/api/hud`.
    - Call `close_floating_radar` to dismiss the floating HUD, or manage it from
      the **Settings** tab / header **Float** button.
 
@@ -43,7 +39,7 @@ scoped automatically to your active project or across all projects.
      (`~/.gemini/config/projects/*.json`, hook workspace context, and
      `annotations/*.pbtxt` `last_user_view_time`), or lets you switch to any
      project / **All Projects**.
-   - Includes a **Turn Time Split** bar (`Overview`), **Plan vs. Execution** tier comparison, **Cache** savings & idle-gap reset diagnostics tab, **Tools** profiler tab, context burn/runway estimates, live `Running`/`Idle` state, last cache reset age, and a dedicated **Settings** page with an optional offline API-rate estimator (`Overview` | `Cache` | `Tools` | `Subagents` | `Conversations` | `Timeline` | `Settings`).
+   - Includes a **Turn Time Split** bar (`Overview`), **Plan vs. Execution** tier comparison, **Projects** comparison & 7d/30d daily trends tab, **Cache** savings & idle-gap reset diagnostics tab, **Tools** profiler tab, local personal guardrails, one-click **MD / JSON / CSV** report export, context burn/runway estimates, live `Running`/`Idle` state, last cache reset age, and a dedicated **Settings** page (`Overview` | `Projects` | `Cache` | `Tools` | `Subagents` | `Conversations` | `Timeline` | `Settings`).
    - After calling `open_context_radar`, keep your chat summary concise — avoid
      repeating huge raw tables that the dashboard already shows.
 
@@ -58,6 +54,7 @@ scoped automatically to your active project or across all projects.
      agy-node ./scripts/radar_report.mjs --active-project --days 7
      agy-node ./scripts/radar_report.mjs --conversation <conversation-id>
      agy-node ./scripts/radar_report.mjs --days 7 --json
+     agy-node ./scripts/radar_report.mjs --days 7 --csv
      ```
 
 ## Customization, Themes & Sound Effects

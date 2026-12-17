@@ -3,7 +3,8 @@ export type SoundKind =
   | 'error_alert'
   | 'context_threshold'
   | 'cache_reset'
-  | 'subagent_complete';
+  | 'subagent_complete'
+  | 'guardrail_alert';
 
 type ToneStep = { freq: number; durMs: number; gapMs: number };
 
@@ -28,6 +29,10 @@ const RECIPES: Record<SoundKind, ToneStep[]> = {
   subagent_complete: [
     { freq: 783.99, durMs: 75, gapMs: 22 },
     { freq: 987.77, durMs: 135, gapMs: 0 },
+  ],
+  guardrail_alert: [
+    { freq: 698.46, durMs: 85, gapMs: 45 },
+    { freq: 523.25, durMs: 130, gapMs: 0 },
   ],
 };
 

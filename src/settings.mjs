@@ -28,6 +28,12 @@ export const DEFAULT_SETTINGS = {
   floatingMode: 'pill',
   floatingOpacity: 0.94,
   floatingScope: 'conversation',
+  guardrails: {
+    enabled: true,
+    minTokensPerSec: 25,
+    maxCacheResetsPerConv: 5,
+    maxRequestsPerConv: 100,
+  },
   apiEstimator: {
     enabled: false,
     currencySymbol: '$',
@@ -41,6 +47,7 @@ export const DEFAULT_SETTINGS = {
     onContextThreshold: true,
     onCacheReset: true,
     onSubagentComplete: true,
+    onGuardrailAlert: true,
   },
 };
 
@@ -97,6 +104,7 @@ export function normalizeApiRates(rawRates) {
 export function normalizeSettings(raw = {}) {
   const src = raw && typeof raw === 'object' ? raw : {};
   const rawSounds = src.sounds && typeof src.sounds === 'object' ? src.sounds : {};
+  const rawGuard = src.guardrails && typeof src.guardrails === 'object' ? src.guardrails : {};
   const rawEst = src.apiEstimator && typeof src.apiEstimator === 'object' ? src.apiEstimator : {};
 
   const theme = VALID_THEMES.has(src.theme) ? src.theme : DEFAULT_SETTINGS.theme;
@@ -160,6 +168,26 @@ export function normalizeSettings(raw = {}) {
     floatingMode,
     floatingOpacity,
     floatingScope,
+    guardrails: {
+      enabled:
+        typeof rawGuard.enabled === 'boolean'
+          ? rawGuard.enabled
+          : DEFAULT_SETTINGS.guardrails.enabled,
+      minTokensPerSec: Math.round(
+        clamp(rawGuard.minTokensPerSec, 0, 500, DEFAULT_SETTINGS.guardrails.minTokensPerSec),
+      ),
+      maxCacheResetsPerConv: Math.round(
+        clamp(
+          rawGuard.maxCacheResetsPerConv,
+          0,
+          200,
+          DEFAULT_SETTINGS.guardrails.maxCacheResetsPerConv,
+        ),
+      ),
+      maxRequestsPerConv: Math.round(
+        clamp(rawGuard.maxRequestsPerConv, 0, 5000, DEFAULT_SETTINGS.guardrails.maxRequestsPerConv),
+      ),
+    },
     apiEstimator: {
       enabled:
         typeof rawEst.enabled === 'boolean'
@@ -194,6 +222,10 @@ export function normalizeSettings(raw = {}) {
         typeof rawSounds.onSubagentComplete === 'boolean'
           ? rawSounds.onSubagentComplete
           : DEFAULT_SETTINGS.sounds.onSubagentComplete,
+      onGuardrailAlert:
+        typeof rawSounds.onGuardrailAlert === 'boolean'
+          ? rawSounds.onGuardrailAlert
+          : DEFAULT_SETTINGS.sounds.onGuardrailAlert,
     },
   };
 }
@@ -220,6 +252,10 @@ export function saveSettings(dataDir = null, patch = {}) {
   const merged = normalizeSettings({
     ...current,
     ...p,
+    guardrails: {
+      ...current.guardrails,
+      ...(p.guardrails && typeof p.guardrails === 'object' ? p.guardrails : {}),
+    },
     apiEstimator: {
       ...current.apiEstimator,
       ...(p.apiEstimator && typeof p.apiEstimator === 'object' ? p.apiEstimator : {}),
